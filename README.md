@@ -21,6 +21,76 @@ cd hexfellow-deploy-106
 Then open the interactive IK simulator (see below). Nothing in the simulation commands
 opens hardware.
 
+## Quick start (macOS, Apple Silicon)
+
+The upstream runtime (`hexfellow-deploy --interactive-ik`) relies on Linux process
+forking and can't open its viewer on macOS. On a Mac, use the single-process script
+`scripts/mac_interactive_ik.py` instead: it runs the same PinkIK controller and MIT
+MuJoCo plant, just in one process. The benchmarks (`hexfellow_deploy.benchmark.*`)
+are already single-process and run natively.
+
+**1. Prerequisites (once)**
+
+```bash
+xcode-select --install
+brew install eigen uv
+```
+
+**2. Build** (equivalent to `scripts/setup_sim.sh`, which is Ubuntu-only)
+
+```bash
+uv python install 3.10
+uv venv --python 3.10 .venv
+uv pip install --python .venv/bin/python 'setuptools>=68,<82' wheel 'pybind11>=2.11,<4' 'hpp-fcl==2.4.4' 'numpy>=1.26,<2'
+CPLUS_INCLUDE_PATH="$(brew --prefix eigen)/include/eigen3" \
+  uv pip install --python .venv/bin/python --no-build-isolation -e '.[sim,dev]'
+```
+
+**3. Self-test (no window).** The right hand traces a 6 cm circle. Expect ~2 mm
+error while moving, <1 mm at the end, ~1.5 ms per IK solve:
+
+```bash
+.venv/bin/python scripts/mac_interactive_ik.py --headless 6
+```
+
+**4. Interactive viewer.** Must be launched with `mjpython` (MuJoCo's macOS viewer
+requirement):
+
+```bash
+.venv/bin/mjpython scripts/mac_interactive_ik.py              # add --auto-reset to recover from IK faults automatically
+```
+
+* **Double-click** a red sphere to select the left or right TCP target.
+* **Ctrl + right-drag** moves it, **Ctrl + left-drag** rotates it.
+* **R** or **Space**: reset the targets to the current hands, and clear an IK fault.
+* **Q**: quit.
+
+If a target asks for something infeasible, the IK reports `NoSolutionFound` and
+**latches a fault by design**: it stops issuing new commands and the motor servos
+hold the last good pose until you press **R** (or use `--auto-reset`).
+Base is stationary and the lift is locked, as in the default profile
+(`x7-gp80-general-trajectory-sim-v2`).
+
+**5. Benchmarks** run as documented in `docs/GENERAL_IK.md`, e.g.:
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.benchmark.run \
+  --profile robot_resources/config/control/motion_profiles/x7-gp80-general-trajectory-sim-v2.yaml \
+  --trajectory-spec configs/benchmarks/generalization/shoulder_sweep.json \
+  --speed 1.805 --derivatives --output "runs/baseline_sweep_$(date +%Y%m%d_%H%M%S)"
+```
+
+**macOS changes in this repo** (Linux behaviour is unchanged):
+
+* `runtime/components/comms/shm_comm.py`: hashed short shared-memory/semaphore
+  names (macOS caps them at 31 chars) and polled timed lock waits (macOS has no
+  `sem_timedwait`).
+* `scheduling.py`: skips Linux-only `os.sched_*` calls.
+* `scripts/mac_interactive_ik.py`: single-process interactive IK and self-test.
+
+Not supported on macOS: the multi-process runtime (`hexfellow-deploy`, including
+`--interactive-ik`) and anything touching hardware. Use a Linux machine for those.
+
 ## 1. Robot model (URDF)
 
 `robot_resources/urdf/`
