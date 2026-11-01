@@ -18,8 +18,10 @@ def validate_settings(settings):
 
 def runtime_state():
     return dict(gil_switch_s=sys.getswitchinterval(), cyclic_gc=gc.isenabled(),
-                affinity=sorted(os.sched_getaffinity(0)), scheduler=os.sched_getscheduler(0),
-                priority=os.sched_getparam(0).sched_priority, realtime_guarantee=False)
+                affinity=sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else [],
+                scheduler=os.sched_getscheduler(0) if hasattr(os, 'sched_getscheduler') else None,
+                priority=os.sched_getparam(0).sched_priority if hasattr(os, 'sched_getparam') else None,
+                realtime_guarantee=False)
 
 
 @contextmanager

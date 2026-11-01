@@ -1,5 +1,7 @@
+import hashlib
 import struct
 import sys
+import time
 from multiprocessing import shared_memory
 from typing import Tuple, Optional, Generator
 from typing_extensions import override
@@ -42,6 +44,13 @@ class DASHMComm(DABaseComm):
         self._size = size
         self._create = create
         self._sem_name = f"{self._SEM_PREFIX}{self._name}{self._SEM_SUFFIX}"
+        self._os_name = self._name
+        if sys.platform == "darwin":
+            # macOS caps POSIX shm/semaphore names at 31 chars: use a stable hash.
+            digest = hashlib.sha1(self._name.encode()).hexdigest()[:20]
+            self._sem_name = f"/das{digest}"
+            if len(self._name) > 29:
+                self._os_name = f"dam{digest}"
         self._shm = None
         self._sem = None
 
@@ -57,7 +66,7 @@ class DASHMComm(DABaseComm):
             logging.getLogger("DASHMComm").info(f"Creating shared memory {self._name}")
             # remove any stale segment / semaphore from a previous crashed run
             try:
-                stale = shared_memory.SharedMemory(name=self._name)
+                stale = shared_memory.SharedMemory(name=self._os_name)
                 stale.close()
                 stale.unlink()
             except FileNotFoundError:
@@ -81,7 +90,7 @@ class DASHMComm(DABaseComm):
                     f"({self._sem_name}) — is the owner (DAManager) running?"
                 ) from e
         self._shm = shared_memory.SharedMemory(
-            name=self._name, create=self._create, size=self._size, **_TRACK_KW
+            name=self._os_name, create=self._create, size=self._size, **_TRACK_KW
         )
         # When attaching, SharedMemory ignores the requested size and adopts the
         # segment's actual size, so an undersized declaration would otherwise
@@ -105,11 +114,25 @@ class DASHMComm(DABaseComm):
         macOS pass ``None`` (block) or ``0`` (try); a positive timeout would
         raise ``NotImplementedError``.
         """
-        try:
-            self._sem.acquire(timeout)  # None=block, 0=try, >0=timed (Linux)
-            acquired = True
-        except posix_ipc.BusyError:
+        if sys.platform == "darwin" and timeout is not None and timeout > 0:
+            # macOS has no sem_timedwait: poll a non-blocking acquire instead.
+            deadline = time.monotonic() + timeout
             acquired = False
+            while True:
+                try:
+                    self._sem.acquire(0)
+                    acquired = True
+                    break
+                except posix_ipc.BusyError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(5e-5)
+        else:
+            try:
+                self._sem.acquire(timeout)  # None=block, 0=try, >0=timed (Linux)
+                acquired = True
+            except posix_ipc.BusyError:
+                acquired = False
         if not acquired:
             yield False
             return
