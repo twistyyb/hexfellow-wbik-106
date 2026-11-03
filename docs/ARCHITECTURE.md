@@ -1,3 +1,5 @@
+> **Historical document.** Parts of this are out of date. Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on it.
+
 > Current ownership (2026-10-14): controller, device transport, process/topic runtime and robot resources are owned by this repository. Neither former solver/runtime repository is required. See [ownership](ARCHITECTURE_OWNERSHIP.md) and [standalone setup](STANDALONE.md).
 
 # Shared control and actuation

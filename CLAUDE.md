@@ -1,0 +1,2 @@
+@AGENTS.md
+@docs/KNOWN_ISSUES.md

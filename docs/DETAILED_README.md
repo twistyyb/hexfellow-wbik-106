@@ -1,3 +1,5 @@
+> **Historical document.** Parts of this are out of date. Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on it.
+
 # Hexfellow Deploy
 
 One owned deployment runtime for the RGB-D agent, PinkIK controller and MIT

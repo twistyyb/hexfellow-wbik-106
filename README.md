@@ -1,5 +1,7 @@
 # Hexfellow Deploy (handover copy)
 
+> **Team note:** read [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) first. It lists what has been verified and where these docs are out of date.
+
 Deployment runtime for the **Hexfellow Maver X4** mobile manipulator (swerve base, lift,
 two 7-DoF arms, GP80 grippers, ZED 2i head camera): robot model, IK, control stack and a
 MuJoCo simulator with mouse-draggable IK targets. The same controller drives the
@@ -13,8 +15,8 @@ The original, more detailed README is in [docs/DETAILED_README.md](docs/DETAILED
 Ubuntu, with `build-essential`, `libeigen3-dev` and [`uv`](https://github.com/astral-sh/uv):
 
 ```bash
-git clone https://github.com/ZiWang1105/hexfellow-deploy-106.git
-cd hexfellow-deploy-106
+git clone https://github.com/twistyyb/hexfellow-wbik-106.git
+cd hexfellow-wbik-106
 ./scripts/setup_sim.sh          # Python 3.10 .venv, simulation deps, builds the native extension
 ```
 
@@ -116,7 +118,9 @@ Meshes are in `robot_resources/urdf/meshes/`. Notes:
 Differential IK with [Pink](https://github.com/stephane-caron/pink) on Pinocchio, solved as a
 QP each control tick, with joint, velocity, acceleration, jerk, effort and self-collision
 constraints. Default profile: `x7-gp80-general-trajectory-sim-v2` at 100 Hz (2.0 m/s,
-4.0 rad/s target limits).
+4.0 rad/s target limits). **That profile has self-collision disabled, a fixed base and a
+locked lift.** Whole-body control uses a different adapter and profiles; see
+[known issues](docs/KNOWN_ISSUES.md).
 
 | Where | What |
 | --- | --- |
@@ -184,7 +188,8 @@ documented in [docs/HARDWARE_INTERACTIVE_IK.md](docs/HARDWARE_INTERACTIVE_IK.md)
 need the optional SDK (`uv pip install --python .venv/bin/python -e '.[hardware]'`), a
 machine-local deployment config and the explicit flags `--execute --confirm-onsite-ready`.
 The configs in this repository are uncommissioned templates; simulation results do not
-qualify hardware safety.
+qualify hardware safety. This interactive path has no recorded hardware run, and no log in
+this repo shows the base moving under API control.
 
 ## Tests
 

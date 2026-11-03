@@ -1,3 +1,5 @@
+> **Historical document.** Parts of this are out of date. Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on it.
+
 # General trajectory IK experiments
 
 The frozen simulation candidate reaches **1.774 m/s at the public pad-center

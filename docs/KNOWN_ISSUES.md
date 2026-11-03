@@ -1,0 +1,76 @@
+# Known issues and verified status
+
+Team reference for people and coding agents. Verified at commit `b5513f7` on 2026-11-03, on one Apple Silicon Mac. Update this file when something changes.
+
+**How to read the labels:** [ran] executed and observed; [log] found in a recorded log in this repo; [code] read in code, not run. If something has no label here, treat it as unverified. Most other docs in this repo were written for earlier work, so check claims against the code.
+
+## Most important facts
+1. **The default stack is fixed-base.** Profile `x7-gp80-general-trajectory-sim-v2`, the runtime, the benchmark and `scripts/mac_interactive_ik.py` all keep the base still and the lift locked. `control/umi_ik.py:60` rejects base-enabled profiles. [code]
+2. **Self-collision is off in that default profile.** [ran] Fixed-base benchmark results say nothing about self-collision. `docs/GENERAL_IK.md` says the same; the handover README implied otherwise.
+3. **Whole-body control exists in a separate path.** `robotics/control/ik.py` (`MaverX4PinkController`) solves base, lift and arms in one QP, using `x7-mit-highspeed-v10-base*` profiles at 50 Hz. [ran] It reads base pose directly from the MuJoCo state, which the robot doesn't have. [code]
+4. **Base-enabled profiles do not model the GP80.** Every profile with a GP80 `robot_model` has the base disabled. [ran]
+5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
+6. **All 14 mappings in `robot_resources/config/hardware/` carry `read_only_candidate`.** [ran] Local deployment configs aren't in this repo by design.
+7. **No target detection, tracking, localization or state filter exists.** [ran: code search]
+
+## Status
+| Capability | Status | Basis |
+|---|---|---|
+| Fixed-base arm tracking, one benchmark case | works in sim: 3.056 mm RMS, 1.774 m/s | [ran] |
+| Whole-body, slow straight moves | works in sim: under 1 cm peak, no faults | [ran] |
+| Whole-body, slow turning or one hand moving independently | works in sim: 16-29 mm peak, no faults | [ran] |
+| Whole-body, hands spreading 0.3 m each | doesn't converge: about 20 mm, 15 deg off; may be unreachable | [ran] |
+| Whole-body, fast motion and reversals | weak: 80-254 mm peak, base overshoots | [ran] |
+| Whole-body with GP80 | missing | [ran] raises on the gravity hash, then on collision frames |
+| Lookahead, task priorities, relative-hand task | missing | [code] |
+| Swerve or wheel model | missing; base is 3 ideal velocity joints | [code] |
+| Base state in runtime topics | missing; `feedback` has lift and arm joints only | [code] |
+| Vendor odometry | read only in `robotics/hardware/` session paths; accuracy unmeasured | [code] |
+| Whole-body benchmark | missing; existing metrics are base-relative | [code] |
+| Real lift | one 0.27 s log window shows slow motion against a 25 mm/s reference | [log] `evidence/20261005_firmware_timeout/` |
+| Real arm streaming | 2026-10-05 logged runs all ended in faults | [log] `evidence/` |
+
+## Two simulators
+They're independent, and results from one don't carry over.
+
+| | `simulation.py` `SimulationPlant` | `robotics/` scene + `MaverX4PinkController` |
+|---|---|---|
+| Used by | Runtime, benchmark, Mac script | Whole-body experiments |
+| IK | `UMIPinkIK`, fixed-base, 100 Hz | 18 variables, 50 Hz |
+| Lift | Bounded PI servo | Plain position spring (see below) |
+| Grippers | GP80 | A different linkage gripper |
+
+`PolicySimCore` (`robotics/runtime/core.py`) can't start: its task YAMLs aren't in this repo. [ran]
+
+## Traps
+- **Quiet stops:** `measured_overspeed` sets a brake and hold with `diagnostics.fault = None` (`ik_core.py:3271`). A run can end far from its target with no fault. Check `status` and `stop_reason`. [ran]
+- **False lift overspeed in the whole-body scene:** its lift is underdamped (kp 1200 N/m, damping 45 N s/m), and fast motion stalls up to 870 mm from target. Raising lift damping to 270 N s/m removed the stalls. That is a test workaround, not a model of the real lift. `docs/VALIDATION.md` describes the same issue, fixed only in `SimulationPlant`. [ran]
+- **Wall-clock deadline:** `ControlDeadlineExceeded` depends on machine load, so it can fire on a busy laptop. Rerun before treating it as a solver failure. [ran]
+- **Misleading filenames:** `docs/validation/hardware_*` and `general_ik_hardware_*` used the sim backend, with `hardware_qualified: false`. [log]
+- **Target limits aren't speeds:** "2.0 m/s, 4.0 rad/s" are target limits. Measured figures depend on the path. [code]
+- **Model mismatch:** +/-10% mass fails the 1 mm final-position gate in 8 of 8 checks. [log] `docs/GENERAL_IK.md`
+- **`MUJOCO_GL=egl` fails on Macs:** `cli.py:224` and `calibration.py:43` default to it. Use `cgl` or leave it unset. [ran]
+
+## Stale documentation
+| Doc | Issue |
+|---|---|
+| `ARCHITECTURE.md` | Says 50 Hz and 20 ms; the default is 100 Hz and 10 ms |
+| `VALIDATION.md` | Test counts are historical; the operator-reported error-free run has no log |
+| `DETAILED_README.md` | Clone URL and `~/projects` paths refer to the original repo |
+| Several | Reference `docs/hexfellow_hardware_parameters.md`, `third_party/UMI_Hardware`, `experiments/hand_v15_integration_20261009`, `configs/agent/rgbd_full.yaml`, `robot_resources/config/tasks/`, none of which are in this repo |
+
+Not fully audited: most of `calibration/docs/`, `HAND_V15_SKILLS.md`, and the later parts of `VALIDATION.md` and `IK_BENCHMARK.md`.
+
+## macOS
+- **Works:** IK, single-process sim and the benchmark case above. Headless self-test passes. [ran]
+- **Tests:** expect 432 passed, 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
+- **Full runtime:** fails stock. With fork, `MUJOCO_GL=cgl` and stubbed Linux scheduler calls, it ran headless in sim but slowly (83-86 Hz instead of 100), measured in a few short runs on a loaded machine. [ran] Those workarounds aren't in the repo.
+- **Hardware and ROS 2:** use Linux.
+
+## Try whole-body motion
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/whole_body_scenarios.py runs/whole_body \
+  --lift-damping 270 x7-mit-highspeed-v10-base-lift-v4
+.venv/bin/python scripts/show_whole_body_results.py runs/whole_body/planar_scenarios_lift_damped.json
+```
+Results use sim-truth base pose, with one run per scenario. This is exploration, not a benchmark.

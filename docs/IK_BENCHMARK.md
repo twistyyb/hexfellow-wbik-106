@@ -1,3 +1,5 @@
+> **Historical document.** Parts of this are out of date. Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on it.
+
 # Fast X7 IK benchmark
 
 The October 16, 2026 experiments support keeping the constrained differential IK
