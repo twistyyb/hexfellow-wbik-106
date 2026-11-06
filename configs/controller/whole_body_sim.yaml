@@ -1,7 +1,9 @@
 # Whole-body (planar base + arms) simulation adapter. Base pose comes from wheel
 # odometry only. Lift stays locked; hardware is uncommissioned.
-motion_profile: x7-gp80-whole-body-sim-v1
+motion_profile: x7-gp80-whole-body-sim-v2
 measured_pose_tracking: false
 # Runtime bounds narrow (never enlarge) the profile's joint velocity limits.
-arm_velocity_limit_rad_s: profile
+# 1.2 rad/s keeps arm joints slow enough to brake within their jerk and torque
+# limits when the base cannot keep up with a drag (see docs/WHOLE_BODY.md).
+arm_velocity_limit_rad_s: 1.2
 lift_velocity_limit_m_s: 0.025
