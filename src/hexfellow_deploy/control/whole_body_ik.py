@@ -1,0 +1,188 @@
+"""Whole-body adapter: the same PinkIKCore with planar base coordinates.
+
+State is [odometry x, y, yaw, lift, 14 arm joints]. The base pose comes only
+from wheel odometry (the simulated sensor or the robot's), never from simulator
+truth. Targets are pad-centre TCP poses in the odometry frame, which is the
+base pose at startup. Outputs are the arm/lift joint references with their MIT
+command, plus a body-frame base velocity [vx, vy, wz].
+
+The lift stays hard-locked, as in the fixed-base adapter. Moving it is the next
+step; see docs/WHOLE_BODY.md.
+"""
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from ..interfaces.contract import validate_sensor_packet
+from ..robot.joints import JOINTS, LIFT, SIDES
+from ..robot.upstream import PROJECT_ROOT, umi_revision
+from .lift_limits import FIXED_LIFT_MAX_M
+from .umi_ik import LOCKED_JOINTS, UMIPinkIK
+from .velocity_limits import arm_velocity_bounds
+
+
+DEFAULT_CONFIG = PROJECT_ROOT / "configs/controller/whole_body_sim.yaml"
+
+
+def passthrough_base_estimate(report, control_timestamp_s):
+    """Use the latest odometry report as the current base state.
+
+    This is the hook for latency compensation: an estimator can predict the
+    report forward from report['timestamp_s'] to control_timestamp_s.
+    """
+    yaw = report['odom'][2]
+    c, s = np.cos(yaw), np.sin(yaw)
+    vx, vy, wz = report['body_velocity']
+    return np.asarray(report['odom'], dtype=float), np.array([c*vx - s*vy, s*vx + c*vy, wz])
+
+
+class WholeBodyPinkIK(UMIPinkIK):
+    """Reuses UMIPinkIK's target handling (track, hold, timing checks); replaces its state model."""
+
+    def __init__(self, kinematics, config_path=DEFAULT_CONFIG, *, runtime_effort_limits_nm=None,
+                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1):
+        try:
+            import _hexfellow_collision_kernel as native
+        except ImportError as error:
+            raise RuntimeError("Build the owned native extension with ./scripts/setup_sim.sh") from error
+        if Path(native.__file__).resolve().parent != PROJECT_ROOT / "src":
+            raise RuntimeError("The native extension must come from this hexfellow-deploy installation")
+        # Preserve the upstream shared-library import order (qpsolvers first).
+        from hexfellow_deploy.robotics.control.ik_core import PinkIKCore
+        from hexfellow_deploy.robotics.control.motion_profile import controller_config_for_profile, load_motion_profile
+        import pinocchio as pin
+
+        self.pin = pin
+        self.kinematics = kinematics
+        self.config_path = Path(config_path).resolve()
+        settings = yaml.safe_load(self.config_path.read_text())
+        if set(settings) != {"motion_profile", "measured_pose_tracking", "arm_velocity_limit_rad_s",
+                             "lift_velocity_limit_m_s"}:
+            raise ValueError("Unexpected whole-body adapter configuration")
+        if not np.isfinite(maximum_odometry_age_s) or maximum_odometry_age_s <= 0:
+            raise ValueError("Maximum odometry age must be finite and positive")
+        profile = load_motion_profile(settings["motion_profile"])
+        config = replace(controller_config_for_profile(profile), lift_position_margin=0.)
+        if not config.base_control_enabled or config.robot_model is None:
+            raise ValueError("The whole-body adapter requires a base-enabled robot profile")
+        bounds = arm_velocity_bounds(settings["arm_velocity_limit_rad_s"], profile)
+        bounds[LIFT] = settings["lift_velocity_limit_m_s"]
+        self.core = PinkIKCore(config=config, base_mode="planar",
+                              locked_joint_names=LOCKED_JOINTS,
+                              runtime_position_bounds={LIFT: (0., FIXED_LIFT_MAX_M)},
+                              runtime_velocity_bounds=bounds,
+                              runtime_effort_limits_nm=runtime_effort_limits_nm,
+                              measured_pose_tracking=settings["measured_pose_tracking"])
+        model = self.core.model
+        if model.nq != len(JOINTS) + 3 or model.nv != len(JOINTS) + 3:
+            raise RuntimeError("Whole-body model must have three base and fifteen encoder coordinates")
+        base_index = model.joints[model.getJointId("root_joint")].idx_q
+        self.base_slice = slice(base_index, base_index + 3)
+        self.indices = {n: model.joints[model.getJointId(n)].idx_q for n in JOINTS}
+        self.data = model.createData()
+        self.frame_ids = {s: model.getFrameId(s + "_tcp") for s in SIDES}
+        neutral = {n: 0. for n in JOINTS}
+        kinematics.update(neutral)
+        umi_poses = self.poses(neutral, np.zeros(3))
+        self.policy_T_umi = {side: kinematics.pose(side).inverse() * umi_poses[side] for side in SIDES}
+        self.base_estimate = base_estimate
+        self.maximum_odometry_age_s = float(maximum_odometry_age_s)
+        self.initialized = False
+        self.control_clock = None
+        self.feedback_provider = None
+        self.last_result = None
+        self.last_source = None
+        self.last_base_state = None
+        self.tracking_requested = False
+        self.targets = None
+        self.target_twists = None
+        self.target_accelerations = None
+        self.target_sample_timestamp = None
+        self.report = {
+            "implementation": "hexfellow_deploy.robotics.control.ik_core.PinkIKCore",
+            "upstream_commit": umi_revision(), "motion_profile": settings["motion_profile"],
+            "motion_profile_sha256": config.motion_profile_sha256,
+            "base_mode": "planar", "base_state_source": "wheel_odometry",
+            "state_coordinates": ["odom_x", "odom_y", "odom_yaw", *JOINTS],
+            "locked_joints": list(LOCKED_JOINTS), "controlled_arms": list(SIDES),
+            "lift_control": "hold_initial_reference",
+            "measured_pose_tracking": settings["measured_pose_tracking"],
+            "runtime_velocity_bounds": bounds,
+            "lift_position_max_m": FIXED_LIFT_MAX_M,
+            "maximum_odometry_age_s": self.maximum_odometry_age_s,
+            "policy_T_umi_tcp": {side: pose.homogeneous.tolist() for side, pose in self.policy_T_umi.items()},
+            "self_collision_enabled": config.self_collision_enabled,
+        }
+
+    def vector(self, values, base):
+        q = np.empty(len(JOINTS) + 3)
+        q[self.base_slice] = base
+        for name, index in self.indices.items():
+            q[index] = values[name]
+        return q
+
+    def poses(self, joints, base=(0., 0., 0.)):
+        self.pin.framesForwardKinematics(self.core.model, self.data, self.vector(joints, base))
+        return {s: self.data.oMf[i].copy() for s, i in self.frame_ids.items()}
+
+    def _base_state(self, odometry, control_timestamp):
+        if odometry is None or not {"timestamp_s", "received_s", "odom", "body_velocity"} <= set(odometry):
+            raise ValueError("Whole-body IK requires a wheel-odometry report")
+        values = [odometry["timestamp_s"], odometry["received_s"], *odometry["odom"], *odometry["body_velocity"]]
+        if len(odometry["odom"]) != 3 or len(odometry["body_velocity"]) != 3 or not np.all(np.isfinite(values)):
+            raise ValueError("Invalid wheel-odometry report")
+        age = control_timestamp - odometry["received_s"]
+        if age > self.maximum_odometry_age_s:
+            raise RuntimeError(f"Wheel odometry is stale: received {age:.3f}s ago")
+        pose, velocity = self.base_estimate(odometry, control_timestamp)
+        self.last_base_state = dict(pose=pose.tolist(), velocity_world=velocity.tolist(),
+                                    report_timestamp_s=odometry["timestamp_s"], age_s=float(age))
+        return pose, velocity
+
+    def initialize_reference(self, measured, odometry=None, *, stationary_reference=False):
+        """One-shot command-history seed from encoders and odometry."""
+        if self.initialized:
+            raise RuntimeError('Whole-body reference is already initialized; cannot rearm/reset history')
+        validate_sensor_packet(measured)
+        base, base_velocity = self._base_state(odometry, measured['timestamp_s'])
+        q = self.vector(measured['joint_positions'], base)
+        velocity = self.vector(measured['joint_velocities'], base_velocity)
+        poses = self.poses(measured['joint_positions'], base)
+        self.core.reset(q, poses, measured_velocity=velocity, state_timestamp=measured['timestamp_s'],
+                        stationary_reference=stationary_reference)
+        self.targets = poses
+        self.initialized = True
+        if not self.tracking_requested:
+            self.core.request_stop()
+
+    def step(self, measured, odometry=None):
+        """Returns (joint references, body-frame base velocity, diagnostics)."""
+        validate_sensor_packet(measured)
+        control_timestamp = self.control_clock() if self.control_clock else measured['timestamp_s']
+        self.check_target_time(control_timestamp)
+        if not self.initialized:
+            self.initialize_reference(measured, odometry)
+        base, base_velocity = self._base_state(odometry, control_timestamp)
+        q = self.vector(measured["joint_positions"], base)
+        velocity = self.vector(measured["joint_velocities"], base_velocity)
+        if self.tracking_requested:
+            if self.core.control_state == "HOLD":
+                self.core.resume_tracking()
+            self.targets = self.requested_targets
+        result = self.core.step(q, self.targets, measured_velocity=velocity,
+                                state_timestamp=measured['timestamp_s'],
+                                control_timestamp=control_timestamp,
+                                feedback_policy="strict",
+                                target_twists=self.target_twists,
+                                target_accelerations=self.target_accelerations)
+        if not result.executable or result.diagnostics.fault:
+            raise RuntimeError(f"Whole-body IK stopped: {result.diagnostics.fault or result.diagnostics.status}")
+        self.last_result = result
+        self.last_source = dict(timestamp_s=measured['timestamp_s'],
+                                joint_positions=dict(measured['joint_positions']),
+                                odometry=dict(odometry))
+        joints = {n: float(result.positions[i]) for n, i in self.indices.items()}
+        base_command = np.zeros(3) if result.base is None else np.asarray(result.base.velocity_body, dtype=float)
+        return joints, base_command.tolist(), result.diagnostics
