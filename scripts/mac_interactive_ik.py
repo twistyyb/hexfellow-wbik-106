@@ -23,8 +23,12 @@ Simulation only; opens no hardware.
   .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --headless 0   # whole-body self-test
 
 Viewer controls: double-click a red sphere to select it; Ctrl+right-drag moves,
-Ctrl+left-drag rotates. R / Space: reset targets to the current hands, and clear an
-IK fault if one is latched. Q: quit.
+Ctrl+left-drag rotates. 9: link the targets, so dragging one moves both rigidly
+(on by default with --whole-body; --no-linked turns it off). R / Space: reset
+targets to the current hands, and clear an IK fault if one is latched. Q: quit.
+With --whole-body the floor shows a 0.5 m grid, posts every metre (gold at the
+origin), a gold marker at the start pose, a green heading arrow on the base and
+the base's path in green.
 
 IK faults (e.g. NoSolutionFound when a target is unreachable) LATCH by design in
 ik_core: the controller refuses to move again until explicitly reset, and the
@@ -319,11 +323,82 @@ def planar_pose_from(frame):
     return float(np.arctan2(frame[1][1, 0], frame[1][0, 0]))
 
 
-def run_viewer(loop, output):
+def add_motion_references(display_path, base_start):
+    """Display-only references for seeing the base move: a 0.5 m floor grid, short
+    posts every metre, a marker at the start pose and a heading arrow on the base.
+    Nothing here collides or exists in the plant."""
+    import xml.etree.ElementTree as ET
+    tree = ET.parse(display_path)
+    root = tree.getroot()
+    asset = root.find('asset')
+    ET.SubElement(asset, 'texture', name='reference_grid', type='2d', builtin='checker', mark='edge',
+                  rgb1='.24 .27 .3', rgb2='.2 .23 .26', markrgb='.85 .85 .85', width='512', height='512')
+    ET.SubElement(asset, 'material', name='reference_grid', texture='reference_grid',
+                  texuniform='true', texrepeat='2 2', reflectance='0')
+    ground = root.find(".//geom[@name='ground']")
+    if ground is not None:
+        ground.set('material', 'reference_grid')
+        ground.attrib.pop('rgba', None)
+    world = root.find('worldbody')
+    for x in range(-3, 4):
+        for y in range(-3, 4):
+            ET.SubElement(world, 'geom', type='cylinder', size='.012 .09', pos=f'{x} {y} .09',
+                          rgba='.95 .75 .2 1' if x == y == 0 else '.75 .75 .8 1',
+                          contype='0', conaffinity='0', group='0')
+    x, y, yaw = base_start
+    ET.SubElement(world, 'geom', type='cylinder', size='.32 .002', pos=f'{x} {y} .003',
+                  rgba='.95 .75 .2 .35', contype='0', conaffinity='0', group='0')
+    ET.SubElement(world, 'geom', type='capsule', size='.012',
+                  fromto=f'{x} {y} .006 {x + .45*np.cos(yaw)} {y + .45*np.sin(yaw)} .006',
+                  rgba='.95 .75 .2 .8', contype='0', conaffinity='0', group='0')
+    base = root.find(f".//body[@name='{BASE}']")
+    if base is not None:
+        ET.SubElement(base, 'geom', type='capsule', size='.015', fromto='0 0 .02 .55 0 .02',
+                      rgba='.2 .9 .4 1', contype='0', conaffinity='0', group='0')
+        ET.SubElement(base, 'geom', type='sphere', size='.035', pos='.55 0 .02',
+                      rgba='.2 .9 .4 1', contype='0', conaffinity='0', group='0')
+    tree.write(display_path, encoding='unicode')
+    model = mujoco.MjModel.from_xml_path(str(display_path))
+    return model, mujoco.MjData(model)
+
+
+class BaseTrail:
+    """Draws the base's path on the floor in the viewer's user scene."""
+    def __init__(self, spacing_m=.03, max_points=1500):
+        self.spacing, self.max_points = spacing_m, max_points
+        self.points = []
+
+    def update(self, position):
+        point = np.array([position[0], position[1], .012])
+        if not self.points or np.linalg.norm(point - self.points[-1]) >= self.spacing:
+            self.points.append(point)
+            del self.points[:-self.max_points]
+
+    def draw(self, scene):
+        scene.ngeom = 0
+        for start, end in zip(self.points, self.points[1:]):
+            if scene.ngeom >= scene.maxgeom:
+                break
+            geom = scene.geoms[scene.ngeom]
+            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9),
+                                np.array([.2, .9, .4, .9], dtype=np.float32))
+            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, .008, start, end)
+            scene.ngeom += 1
+
+
+LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
+
+
+def run_viewer(loop, output, linked=False):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
+    if loop.whole_body:
+        model, data = add_motion_references(output / 'plant' / 'interactive_display.xml',
+                                            planar_pose(loop.plant.data))
     mocap = {s: model.body(f'{s}_drag_target').mocapid[0] for s in SIDES}
-    handle_ids = {model.body(f'{s}_drag_target').id for s in SIDES}
+    handle_side = {model.body(f'{s}_drag_target').id: s for s in SIDES}
+    handle_ids = set(handle_side)
+    trail = BaseTrail()
     quat = np.zeros(4)
 
     def write_handles():
@@ -333,11 +408,18 @@ def run_viewer(loop, output):
             mujoco.mju_mat2Quat(quat, rotation.reshape(-1))
             data.mocap_quat[mocap[s]] = quat
 
-    def read_handles():
-        for s in SIDES:
-            matrix = np.zeros(9)
-            mujoco.mju_quat2Mat(matrix, data.mocap_quat[mocap[s]])
-            loop.targets[s] = (data.mocap_pos[mocap[s]].copy(), matrix.reshape(3, 3))
+    def read_handles(selected):
+        """Take the dragged handle's pose. When linked, move the other target rigidly with it."""
+        matrix = np.zeros(9)
+        mujoco.mju_quat2Mat(matrix, data.mocap_quat[mocap[selected]])
+        position, rotation = data.mocap_pos[mocap[selected]].copy(), matrix.reshape(3, 3)
+        if linked:
+            old_position, old_rotation = loop.targets[selected]
+            turn = rotation @ old_rotation.T
+            other = 'right' if selected == 'left' else 'left'
+            other_position, other_rotation = loop.targets[other]
+            loop.targets[other] = (position + turn @ (other_position - old_position), turn @ other_rotation)
+        loop.targets[selected] = (position, rotation)
 
     def show_plant():
         data.qpos[:] = loop.plant.data.qpos
@@ -365,6 +447,9 @@ def run_viewer(loop, output):
                 key = events.get()
                 if key in (ord('Q'), 256):
                     return
+                if key == LINK_KEY:
+                    linked = not linked
+                    print(f'Targets {"linked" if linked else "independent"}', flush=True)
                 if key in (32, ord('R')):
                     loop.reset()
                     with viewer.lock():
@@ -374,7 +459,7 @@ def run_viewer(loop, output):
                     viewer.perturb.active = 0   # ignore drags while faulted
                     write_handles()
                 elif viewer.perturb.select in handle_ids:
-                    read_handles()
+                    read_handles(handle_side[viewer.perturb.select])
                 else:
                     viewer.perturb.active = 0   # only the red handles are draggable
             loop.tick()
@@ -388,6 +473,8 @@ def run_viewer(loop, output):
                         base_now = data.body(BASE).xpos.copy()
                         viewer.cam.lookat[:2] += (base_now - followed_base)[:2]
                         followed_base = base_now
+                        trail.update(base_now)
+                        trail.draw(viewer.user_scn)
                 lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
                          f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
                          f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg')
@@ -401,6 +488,7 @@ def run_viewer(loop, output):
                      f'SIMULATION | {mode}', lines),
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
                      'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates',
+                     f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
                      'R / Space: reset targets / clear fault | Q: quit')])
                 viewer.sync()
             next_time += loop.dt
@@ -420,6 +508,8 @@ def main():
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
     parser.add_argument('--output', type=Path, default=None)
+    parser.add_argument('--linked', action=argparse.BooleanOptionalAction, default=None,
+                        help='dragging one target moves both rigidly (default: on with --whole-body); key 9 toggles')
     parser.add_argument('--auto-reset', type=float, nargs='?', const=.5, default=None, metavar='SECONDS',
                         help='automatically reset the controller this long after an IK fault (default 0.5 s)')
     odometry = parser.add_argument_group('simulated wheel odometry (--whole-body; defaults are ideal)')
@@ -448,7 +538,7 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            run_viewer(loop, output)
+            run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked)
     finally:
         plant.close()
 

@@ -11,8 +11,12 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/mac_interactiv
 ```
 
 The viewer works as before (double-click a red sphere, Ctrl+right-drag to move, Ctrl+left-drag to rotate,
-R to reset). Small drags move only the arms. Drag both targets well out of reach and the base drives;
-the camera follows the robot. The on-screen text shows the odometry pose and the base command.
+R to reset). With `--whole-body` the two targets are linked by default: dragging one moves both rigidly,
+so you can carry the pair; press 9 to drag them independently (or start with `--no-linked`).
+Small drags move only the arms. Drag the pair well out of reach and the base drives; the camera follows.
+To see the base move: the floor has a 0.5 m grid with posts every metre (gold at the origin), a gold disc
+and arrow mark the start pose, a green arrow shows the base heading, and the base's path is drawn in green.
+The on-screen text shows the odometry pose and the base command.
 
 ## How it works
 
