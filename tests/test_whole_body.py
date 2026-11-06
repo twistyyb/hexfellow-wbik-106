@@ -13,7 +13,7 @@ WORKSPACE = activate(Path(__file__).resolve().parents[1])
 from hexfellow_deploy.robotics.control.motion_profile import MOTION_PROFILE_DIR, load_motion_profile
 from hexfellow_deploy.sim.odometry import OdometrySettings, SimulatedOdometry
 
-WHOLE_BODY = "x7-gp80-whole-body-sim-v2"
+WHOLE_BODY = "x7-gp80-whole-body-sim-v3"
 WHOLE_BODY_V1 = "x7-gp80-whole-body-sim-v1"
 FIXED_BASE = "x7-gp80-general-trajectory-sim-v2"
 
@@ -30,7 +30,7 @@ def test_whole_body_profile_is_schema_24_with_base_and_default_stays_fixed():
     whole_body, fixed = load_motion_profile(WHOLE_BODY), load_motion_profile(FIXED_BASE)
     assert (whole_body.schema_version, whole_body.base_control_enabled) == (24, True)
     assert load_motion_profile(WHOLE_BODY_V1).base_control_enabled
-    # v2 keeps targets within what the arms can brake from when the base lags behind.
+    # Since v2: targets stay within what the arms can brake from when the base lags behind.
     assert whole_body.target_linear_velocity_m_s == 1. and whole_body.target_angular_velocity_rad_s == 1.5
     assert (fixed.schema_version, fixed.base_control_enabled) == (23, False)
     assert whole_body.control_dt_s == fixed.control_dt_s == .01
@@ -146,7 +146,7 @@ def test_whole_body_loop_drives_the_base_to_reach_a_far_target(tmp_path):
         plant.close()
 
 
-def test_shipped_whole_body_config_caps_arm_speed_and_uses_v2():
+def test_shipped_whole_body_config_caps_arm_speed_and_uses_the_default_profile():
     settings = yaml.safe_load((WORKSPACE / "configs/controller/whole_body_sim.yaml").read_text())
     assert settings["motion_profile"] == WHOLE_BODY
     assert settings["arm_velocity_limit_rad_s"] == 1.2
@@ -176,5 +176,23 @@ def test_whole_body_base_speed_is_capped_as_a_combined_planar_speed(tmp_path):
         assert loop.faults == 0
         limit = load_motion_profile(WHOLE_BODY).base_linear_velocity_m_s
         assert .25 < peak <= limit + 1e-6       # diagonal motion no longer reaches sqrt(2) times the cap
+    finally:
+        plant.close()
+
+
+@pytest.mark.parametrize("shift, moves", [(.05, False), (.4, True)])
+def test_base_stays_parked_for_small_linked_drags_and_drives_for_large_ones(tmp_path, shift, moves):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        start, base_start = dict(loop.targets), script.planar_pose(plant.data)
+        for i in range(int(4. / dt)):
+            a = shift * script._smooth(i * dt, 1.5)
+            loop.targets = {s: (p + [a, 0., 0.], r) for s, (p, r) in start.items()}
+            loop.tick()
+        travel = np.linalg.norm(script.planar_pose(plant.data)[:2] - base_start[:2])
+        assert loop.faults == 0 and max(e[0] for e in loop.errors().values()) < 1.
+        assert (travel > .15) if moves else (travel < .002)
     finally:
         plant.close()

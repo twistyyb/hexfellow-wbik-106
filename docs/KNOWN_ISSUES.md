@@ -7,9 +7,9 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 ## Most important facts
 1. **The default stack is fixed-base.** Profile `x7-gp80-general-trajectory-sim-v2`, the runtime, the benchmark and `scripts/mac_interactive_ik.py` all keep the base still and the lift locked. `control/umi_ik.py:60` rejects base-enabled profiles. [code] The exception is `--whole-body` (next item). [ran]
 2. **Self-collision is off in that default profile.** [ran] Fixed-base benchmark results say nothing about self-collision. `docs/GENERAL_IK.md` says the same; the handover README implied otherwise.
-3. **Whole-body GP80 control runs in the default simulator with `--whole-body`.** `control/whole_body_ik.py` runs the same core in planar mode with profile `x7-gp80-whole-body-sim-v2` (schema 24) at 100 Hz; base pose comes only from simulated wheel odometry. Lift locked, self-collision off, not run on hardware. See `docs/WHOLE_BODY.md`. [ran]
+3. **Whole-body GP80 control runs in the default simulator with `--whole-body`.** `control/whole_body_ik.py` runs the same core in planar mode with profile `x7-gp80-whole-body-sim-v3` (schema 24) at 100 Hz; base pose comes only from simulated wheel odometry. Lift locked, self-collision off, not run on hardware. See `docs/WHOLE_BODY.md`. [ran]
    **An older whole-body path also exists.** `robotics/control/ik.py` (`MaverX4PinkController`) solves base, lift and arms in one QP, using `x7-mit-highspeed-v10-base*` profiles at 50 Hz. [ran] It reads base pose directly from the MuJoCo state, which the robot doesn't have. [code]
-4. **Only the whole-body profiles model the GP80 with a base:** `x7-gp80-whole-body-sim-v2` (default) and `-v1`. The `x7-mit-highspeed-v10-base*` profiles use the old gripper. [ran]
+4. **Only the whole-body profiles model the GP80 with a base:** `x7-gp80-whole-body-sim-v3` (default), `-v2` and `-v1`. The `x7-mit-highspeed-v10-base*` profiles use the old gripper. [ran]
 5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
 6. **All 14 mappings in `robot_resources/config/hardware/` carry `read_only_candidate`.** [ran] Local deployment configs aren't in this repo by design.
 7. **No target detection, tracking, localization or state filter exists.** [ran: code search]
@@ -23,7 +23,8 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Whole-body, hands spreading 0.3 m each | doesn't converge: about 20 mm, 15 deg off; may be unreachable | [ran] |
 | Whole-body, fast motion and reversals | weak: 80-254 mm peak, base overshoots | [ran] |
 | Whole-body with GP80 | works in sim (`--whole-body`): 1 m moves and a 90° turn under 10 mm peak, under 0.5 mm final, no faults; self-collision off, lift locked | [ran] `docs/WHOLE_BODY.md` |
-| Whole-body random linked drags | v1: 16-22 QP faults per 80; v2 defaults: 1-2 | [ran] `docs/WHOLE_BODY.md` Tuning |
+| Whole-body random linked drags | v1: 16-22 QP faults per 80; v2 and v3: 1-2 | [ran] `docs/WHOLE_BODY.md` Tuning |
+| Whole-body small drags | v3: linked drags up to about 10 cm leave the base parked (v1/v2 moved it on almost every drag) | [ran] |
 | Whole-body with GP80 under odometry error | 60 ms delay: 24-29 mm peak; 2% scale: about 18 mm final; 5 mm noise at 50 Hz: up to 100 mm peak, base yaw wanders; no compensation yet | [ran] |
 | Old-gripper whole-body with GP80 settings | raises on the gravity hash, then on collision frames | [ran] |
 | Lookahead, task priorities, relative-hand task | missing | [code] |
@@ -68,7 +69,7 @@ Not fully audited: most of `calibration/docs/`, `HAND_V15_SKILLS.md`, and the la
 
 ## macOS
 - **Works:** IK, single-process sim and the benchmark case above. Headless self-test passes. [ran]
-- **Tests:** expect 445 passed (432 before `tests/test_whole_body.py`), 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
+- **Tests:** expect 447 passed (432 before `tests/test_whole_body.py`), 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
 - **Full runtime:** fails stock. With fork, `MUJOCO_GL=cgl` and stubbed Linux scheduler calls, it ran headless in sim but slowly (83-86 Hz instead of 100), measured in a few short runs on a loaded machine. [ran] Those workarounds aren't in the repo.
 - **Hardware and ROS 2:** use Linux.
 

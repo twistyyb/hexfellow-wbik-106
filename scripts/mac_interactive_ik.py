@@ -11,7 +11,7 @@ x7-gp80-general-trajectory-sim-v2. The base is commanded stationary and the lift
 stays locked.
 
 --whole-body: WholeBodyPinkIK -> the same ik_core with planar base coordinates
-(profile x7-gp80-whole-body-sim-v2). The base drives when the arms need help;
+(profile x7-gp80-whole-body-sim-v3). The base drives when the arms need help;
 its pose comes only from the plant's simulated wheel odometry, configurable with
 the --odom-* options. The lift stays locked. See docs/WHOLE_BODY.md.
 
@@ -59,7 +59,7 @@ from hexfellow_deploy.sim.odometry import OdometrySettings
 
 PROFILE_DIR = PROJECT_ROOT / 'robot_resources/config/control/motion_profiles'
 DEFAULT_PROFILE = PROFILE_DIR / 'x7-gp80-general-trajectory-sim-v2.yaml'
-WHOLE_BODY_PROFILE = PROFILE_DIR / 'x7-gp80-whole-body-sim-v2.yaml'
+WHOLE_BODY_PROFILE = PROFILE_DIR / 'x7-gp80-whole-body-sim-v3.yaml'
 WHOLE_BODY_CONFIG = PROJECT_ROOT / 'configs/controller/whole_body_sim.yaml'
 URDF = PROJECT_ROOT / 'robot_resources/urdf/maver_x4_gp80_zed_40deg.urdf'
 ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
@@ -504,7 +504,7 @@ def run_viewer(loop, output, linked=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--whole-body', action='store_true',
-                        help='let the base move as part of the IK (profile x7-gp80-whole-body-sim-v2)')
+                        help='let the base move as part of the IK (profile x7-gp80-whole-body-sim-v3)')
     parser.add_argument('--profile', type=Path, default=None)
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',

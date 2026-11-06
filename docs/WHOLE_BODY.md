@@ -33,11 +33,12 @@ dragged targets (world) -> odometry frame (the base pose at startup)
 
 | Piece | File |
 |---|---|
-| Profile (default): v1 with slower target limits, see Tuning | `robot_resources/config/control/motion_profiles/x7-gp80-whole-body-sim-v2.yaml` |
+| Profile (default): v2 plus a base dead zone, see Tuning | `robot_resources/config/control/motion_profiles/x7-gp80-whole-body-sim-v3.yaml` |
+| Profile v2: v1 with slower target limits | `.../x7-gp80-whole-body-sim-v2.yaml` |
 | Profile v1, kept for comparison: default GP80 profile with the base enabled, base capped at 0.4 m/s and 0.5 rad/s | `.../x7-gp80-whole-body-sim-v1.yaml` |
 | Schema 24 = schema 23 + base coordinates | `robotics/control/motion_profile.py` |
 | Simulated wheel odometry | `sim/odometry.py`, read with `SimulationPlant.read_odometry()` |
-| Whole-body adapter | `control/whole_body_ik.py`, config `configs/controller/whole_body_sim.yaml` (v2, 1.2 rad/s arm cap) |
+| Whole-body adapter | `control/whole_body_ik.py`, config `configs/controller/whole_body_sim.yaml` (v3, 1.2 rad/s arm cap) |
 | Combined base speed cap for schema 24 | `robotics/control/ik_core.py` (existing `PlanarResultantVelocityLimit`) |
 | Viewer and self-test | `scripts/mac_interactive_ik.py --whole-body` |
 | Tests | `tests/test_whole_body.py` |
@@ -50,9 +51,16 @@ Rules this keeps:
 - **The fixed-base path is unchanged.** `UMIPinkIK` still rejects base-enabled profiles, and the default Mac
   self-test gives the same result as before.
 
-When the base moves: the allocator keeps it parked (anchor cost 120) until both hands move together, an arm
-nears a joint limit or singularity, or hand error persists; then the anchor cost drops (about 4.5) and the
-anchor follows at up to 0.3 m/s. These are the default profile's allocator values, not retuned for this.
+When the base moves (v3): it stays parked (anchor cost 6000) until the allocator engages it, then the anchor
+cost drops to about 4.5 and the anchor follows at up to 0.3 m/s. It engages when any of these holds:
+- both hands have moved together more than 7 cm from where they started (`base_enter_distance_m`; it
+  releases below 3 cm, `base_exit_distance_m`);
+- the hands' shared turn exceeds 0.25 rad, about 14° (`common_yaw_enter_rad`);
+- an arm is more than 0.23 rad from its preferred posture (`posture_assist_enter_rad`), near a singularity,
+  or has a joint near its limit.
+
+In practice, linked drags up to about 10 cm move only the arms; one hand far on its own, a 15° shared turn
+or a 20 cm+ shared drag brings the base in.
 
 On an IK fault the arms hold their last good reference and the base is commanded to zero velocity.
 The fault message names the arm joint and the two hard limits that contradicted, e.g.
@@ -65,13 +73,13 @@ Both targets move together; each move takes 6 s and then holds 3 s. Errors are f
 
 | Move | Peak hand error | Final hand error | Base |
 |---|---|---|---|
-| 1 m forward | 4.7 mm | 0.5 mm | 0.90 m |
-| 1 m back | 5.4 mm | 0.3 mm | 1.00 m |
-| 1 m sideways | 8.5 mm | 0.5 mm | 0.93 m |
-| 90° turn about the base | 8.9 mm | 0.3 mm | turned 72° |
+| 1 m forward | 4.6 mm | 0.5 mm | 0.87 m |
+| 1 m back | 5.2 mm | 0.3 mm | 1.03 m |
+| 1 m sideways | 5.3 mm | 0.5 mm | 0.96 m |
+| 90° turn about the base | 9.8 mm | 0.7 mm | turned 71° |
 
-No faults. The arms take whatever the base does not. (With v1, peaks were 2.8–9.5 mm: v2's slower target
-limits make the hands lag a fast drag slightly more.)
+No faults (v3). The arms take whatever the base does not. (With v1, peaks were 2.8–9.5 mm: the slower target
+limits since v2 make the hands lag a fast drag slightly more.)
 
 ## Tuning: faults and base behaviour
 
@@ -99,6 +107,16 @@ Lower target limits and the tracking bandwidth must change together. The arm cap
 **Combined base speed.** v1 capped x and y separately, so diagonal motion reached 0.51 m/s. Schema-24
 profiles now use the core's existing 16-gon resultant limit, so the combined speed stays at 0.36 m/s
 (0.4 m/s × the 0.9 reference fraction). Overspeed recovery is unchanged.
+
+**Base dead zone (v3).** In v1 and v2 almost any drag moved the base, for three reasons: (1) every tick
+the allocator shifted the base anchor by a constant share of the hands' shared motion (22% of translation,
+12.5% of turn), engaged or not, so a 5 cm linked drag moved the base 11 mm; (2) the engagement thresholds
+above; (3) the parked-base cost of 120 is in metres while hand errors are normalised by 5 mm, so the solver
+gave up base position cheaply to keep the arms near their preferred posture. v3 sets both shares to 0 and
+the parked cost to 6000. Linked drags, base travel, v2 → v3: 5 cm 11 → 0 mm; 10 cm 0.5 → 2 mm;
+20 cm 49 → 31 mm; 40 cm 292 → 251 mm; right hand alone 15 cm 52 → 28 mm. Random-drag faults 1 → 2 per 80
+(within run-to-run spread); step-test overshoot 3–7 mm → 0. A shared turn of about 15° still engages the
+base, because it crosses `common_yaw_enter_rad`.
 
 **Oscillation.** Not reproduced in clean step tests. Likely sources and their knobs: the base engaging and
 releasing near its threshold (`base_enter_distance_m` 0.07, `base_exit_distance_m` 0.03, `release_dwell_s`);
