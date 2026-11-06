@@ -1178,9 +1178,14 @@ class PinkIKCore:
                 self.model, self.jerk_limit, self._acceleration_limits, config.control_dt,
                 fractions))
         from .motion_profile import load_motion_profile
-        self._base_resultant_constraint = bool(config.motion_profile_id and load_motion_profile(
-            config.motion_profile_path or config.motion_profile_id).velocity_limit_authority == "manufacturer")
-        if self.base_mode == "planar" and self._base_resultant_constraint:
+        source_profile = (load_motion_profile(config.motion_profile_path or config.motion_profile_id)
+                          if config.motion_profile_id else None)
+        self._base_resultant_constraint = bool(
+            source_profile is not None and source_profile.velocity_limit_authority == "manufacturer")
+        # Schema 24 (GP80 whole-body) also caps the base's combined planar speed
+        # instead of x and y separately, without changing overspeed recovery.
+        whole_body_resultant = source_profile is not None and source_profile.schema_version == 24
+        if self.base_mode == "planar" and (self._base_resultant_constraint or whole_body_resultant):
             from .command_limits import PlanarResultantVelocityLimit
             self.limits.append(PlanarResultantVelocityLimit(
                 self.model, self.jerk_limit, self._acceleration_limits, config.control_dt,
