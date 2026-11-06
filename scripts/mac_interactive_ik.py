@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
 """Single-process interactive IK (works on macOS; run the viewer with mjpython).
 
-Runs the repo's own PinkIK controller (UMIPinkIK -> ik_core) and the MIT MuJoCo
-plant in ONE process, stepped in lockstep at the profile's control rate, with
-draggable red TCP targets. Same controller + plant as benchmark/run.py, minus the
-multi-process runtime (which relies on Linux fork and can't open a viewer on macOS).
+Runs the repo's own PinkIK controller and the MIT MuJoCo plant in ONE process,
+stepped in lockstep at the profile's control rate, with draggable red TCP
+targets. Same controller + plant as benchmark/run.py, minus the multi-process
+runtime (which relies on Linux fork and can't open a viewer on macOS).
 
-Base is commanded stationary and the lift stays locked, matching the default
-profile (x7-gp80-general-trajectory-sim-v2). Simulation only; opens no hardware.
+Default (fixed base): UMIPinkIK -> ik_core with profile
+x7-gp80-general-trajectory-sim-v2. The base is commanded stationary and the lift
+stays locked.
 
-  .venv/bin/mjpython scripts/mac_interactive_ik.py                # viewer
-  .venv/bin/python   scripts/mac_interactive_ik.py --headless 6   # no window, self-test
+--whole-body: WholeBodyPinkIK -> the same ik_core with planar base coordinates
+(profile x7-gp80-whole-body-sim-v1). The base drives when the arms need help;
+its pose comes only from the plant's simulated wheel odometry, configurable with
+the --odom-* options. The lift stays locked. See docs/WHOLE_BODY.md.
+
+Simulation only; opens no hardware.
+
+  .venv/bin/mjpython scripts/mac_interactive_ik.py                       # viewer
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body          # viewer, base moves
+  .venv/bin/python   scripts/mac_interactive_ik.py --headless 6          # no window, self-test
+  .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --headless 0   # whole-body self-test
 
 Viewer controls: double-click a red sphere to select it; Ctrl+right-drag moves,
 Ctrl+left-drag rotates. R / Space: reset targets to the current hands, and clear an
@@ -18,9 +28,10 @@ IK fault if one is latched. Q: quit.
 
 IK faults (e.g. NoSolutionFound when a target is unreachable) LATCH by design in
 ik_core: the controller refuses to move again until explicitly reset, and the
-plant's motor servos hold the last good reference meanwhile. Here a reset builds a
-fresh controller seeded from the measured (stationary) robot state, exactly like
-startup. --auto-reset does this automatically after a short hold.
+plant's motor servos hold the last good reference meanwhile (the base is
+commanded to stop). Here a reset builds a fresh controller seeded from the
+measured (stationary) robot state, exactly like startup. --auto-reset does this
+automatically after a short hold.
 """
 from __future__ import annotations
 
@@ -40,16 +51,19 @@ from hexfellow_deploy.robot.upstream import PROJECT_ROOT
 from hexfellow_deploy.robotics.control.motion_profile import controller_config_for_profile, load_motion_profile
 from hexfellow_deploy.benchmark.run import initial_state, scene_for_run
 from hexfellow_deploy.interactive import make_display_model
+from hexfellow_deploy.sim.odometry import OdometrySettings
 
-DEFAULT_PROFILE = (PROJECT_ROOT / 'robot_resources/config/control/motion_profiles/'
-                   'x7-gp80-general-trajectory-sim-v2.yaml')
+PROFILE_DIR = PROJECT_ROOT / 'robot_resources/config/control/motion_profiles'
+DEFAULT_PROFILE = PROFILE_DIR / 'x7-gp80-general-trajectory-sim-v2.yaml'
+WHOLE_BODY_PROFILE = PROFILE_DIR / 'x7-gp80-whole-body-sim-v1.yaml'
 URDF = PROJECT_ROOT / 'robot_resources/urdf/maver_x4_gp80_zed_40deg.urdf'
 ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 
 # --------------------------------------------------------------------------- setup
-def build(output: Path, profile_path: Path, posture: str):
+def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None):
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
+    from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
     from hexfellow_deploy.robot.assembly import load_assembly
     from hexfellow_deploy.simulation import SimulationPlant
@@ -61,12 +75,13 @@ def build(output: Path, profile_path: Path, posture: str):
         motion_profile=str(profile_path), measured_pose_tracking=False,
         arm_velocity_limit_rad_s='profile', lift_velocity_limit_m_s=.025)))
     kinematics = Kinematics(URDF, load_assembly(ASSEMBLY))
+    adapter_type = WholeBodyPinkIK if whole_body else UMIPinkIK
 
     def make_adapter():
-        return UMIPinkIK(kinematics, adapter_config)
+        return adapter_type(kinematics, adapter_config)
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
-    plant = SimulationPlant(scene_path, output / 'plant', profile=profile,
+    plant = SimulationPlant(scene_path, output / 'plant', profile=profile, odometry=odometry,
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
     plant.acquire()
     mujoco.mj_forward(plant.model, plant.data)
@@ -87,10 +102,14 @@ def site_world(data, side):
     return site.xpos.copy(), site.xmat.reshape(3, 3).copy()
 
 
-def world_to_base(data, position, rotation):
+def body_frame(data):
     base = data.body(BASE)
-    base_rotation = base.xmat.reshape(3, 3)
-    return base_rotation.T @ (position - base.xpos), base_rotation.T @ rotation
+    return base.xpos.copy(), base.xmat.reshape(3, 3).copy()
+
+
+def into_frame(frame, position, rotation):
+    origin, frame_rotation = frame
+    return frame_rotation.T @ (position - origin), frame_rotation.T @ rotation
 
 
 def rotation_error_deg(a, b):
@@ -98,25 +117,41 @@ def rotation_error_deg(a, b):
     return float(np.degrees(np.arccos(cos)))
 
 
+def planar_pose(data):
+    position, rotation = body_frame(data)
+    return np.r_[position[:2], np.arctan2(rotation[1, 0], rotation[0, 0])]
+
+
 # --------------------------------------------------------------------------- controller
 class Loop:
-    def __init__(self, make_adapter, plant, dt, auto_reset_s=None):
+    def __init__(self, make_adapter, plant, dt, auto_reset_s=None, whole_body=False):
         self.make_adapter, self.plant, self.dt = make_adapter, plant, dt
         self.auto_reset_s = auto_reset_s
+        self.whole_body = whole_body
+        # Targets live in the world (what the operator drags). The fixed-base
+        # adapter takes them in the base frame; the whole-body adapter in the
+        # odometry frame, which is the base pose at startup. That startup pose is
+        # part of the scene definition, read once before anything moves.
+        self.odometry_frame = body_frame(plant.data)
         self.step_index = 0
         self.faults = 0
         self.fault = None            # latched fault message, or None
         self.fault_time = 0.
         self.status = 'starting'
         self.solve_ms = 0.
+        self.base_command = np.zeros(3)
+        self.last_command = None     # (command, mit) of the last good tick
         self.start_controller()
 
     def start_controller(self):
         """Fresh controller seeded from the measured state (startup and fault reset)."""
         self.reset_targets()
         self.adapter = self.make_adapter()
-        self.adapter.track(self.base_targets())
-        self.adapter.initialize_reference(packet(self.plant.read()))
+        self.adapter.track(self.adapter_targets())
+        if self.whole_body:
+            self.adapter.initialize_reference(packet(self.plant.read()), self.plant.read_odometry())
+        else:
+            self.adapter.initialize_reference(packet(self.plant.read()))
         self.fault = None
         self.status = 'TRACKING'
 
@@ -132,11 +167,20 @@ class Loop:
         else:
             self.reset_targets()
 
-    def base_targets(self):
-        return {s: world_to_base(self.plant.data, *self.targets[s]) for s in SIDES}
+    def adapter_targets(self):
+        frame = self.odometry_frame if self.whole_body else body_frame(self.plant.data)
+        return {s: into_frame(frame, *self.targets[s]) for s in SIDES}
 
     def reset_targets(self):
         self.targets = {s: site_world(self.plant.data, s) for s in SIDES}
+
+    def hold_base(self):
+        """After a fault: keep the last good arm reference, command the base to stop."""
+        if not self.whole_body or self.last_command is None:
+            return
+        command, mit = self.last_command
+        self.base_command = np.zeros(3)
+        self.plant.submit(self.step_index, dict(command, base_velocity_body=[0., 0., 0.]), mit)
 
     def tick(self):
         if self.fault is not None:
@@ -147,10 +191,14 @@ class Loop:
                 self.plant.advance(self.dt)
             return
         measured = self.plant.read()
-        self.adapter.track(self.base_targets())
+        self.adapter.track(self.adapter_targets())
         began = time.perf_counter()
         try:
-            self.adapter.step(packet(measured))
+            if self.whole_body:
+                joints, base_command, _ = self.adapter.step(packet(measured), self.plant.read_odometry())
+            else:
+                joints, _ = self.adapter.step(packet(measured))
+                base_command = [0., 0., 0.]
         except RuntimeError as error:
             self.faults += 1
             self.fault = str(error)
@@ -158,6 +206,7 @@ class Loop:
             self.status = 'FAULT (press R to reset)' if self.auto_reset_s is None else 'FAULT (auto-reset)'
             print(f'IK fault: {error}', flush=True)
             self.reset_targets()
+            self.hold_base()
             if self.step_index > 0:
                 self.plant.advance(self.dt)
             return
@@ -165,12 +214,15 @@ class Loop:
         result = self.adapter.last_result
         self.status = result.diagnostics.status
         self.step_index += 1
-        command = dict(joint_positions=dict(zip(JOINTS, map(float, result.positions))),
-                       base_velocity_body=[0., 0., 0.], gripper_open=dict(left=None, right=None))
+        self.base_command = np.asarray(base_command, dtype=float)
+        command = dict(joint_positions=joints, base_velocity_body=list(base_command),
+                       gripper_open=dict(left=None, right=None))
+        self.last_command = (command, result.mit)
         self.plant.submit(self.step_index, command, result.mit)
         self.plant.advance(self.dt)
 
     def errors(self):
+        """Hand errors in the world, from simulator truth: evaluation and display only."""
         out = {}
         for s in SIDES:
             position, rotation = site_world(self.plant.data, s)
@@ -200,6 +252,71 @@ def run_headless(loop, seconds):
     e = loop.errors()['right']
     print(f'\nDone: worst tracking error {worst:.1f} mm, final {e[0]:.2f} mm / {e[1]:.2f} deg, '
           f'IK faults {loop.faults}')
+
+
+def _smooth(t, duration):
+    a = np.clip(t / duration, 0., 1.)
+    return a * a * a * (a * (6 * a - 15) + 10)
+
+
+def _rz(angle):
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+
+
+WHOLE_BODY_MOVES = {
+    # name: (move duration s, function(start position, start rotation, base origin, fraction) -> pose)
+    'forward_1m': (6., lambda p, r, c, a: (p + [a, 0., 0.], r)),
+    'back_1m': (6., lambda p, r, c, a: (p + [-a, 0., 0.], r)),
+    'sideways_1m': (6., lambda p, r, c, a: (p + [0., a, 0.], r)),
+    'turn_90deg': (6., lambda p, r, c, a: (c + _rz(a * np.pi / 2) @ (p - c), _rz(a * np.pi / 2) @ r)),
+}
+
+
+def run_whole_body_moves(loop, settle_s=3.):
+    """Whole-body self-test: both hand targets move together far beyond arm reach.
+
+    Each move starts from where the previous one ended. Errors and the true base
+    pose come from simulator truth and are used for scoring only.
+    """
+    results = {}
+    for name, (duration, pose) in WHOLE_BODY_MOVES.items():
+        start = {s: loop.targets[s] for s in SIDES}
+        base_start = planar_pose(loop.plant.data)
+        center = np.r_[base_start[:2], 0.]
+        worst = 0.
+        faults_before = loop.faults
+        steps = int((duration + settle_s) / loop.dt)
+        for i in range(steps):
+            fraction = _smooth(i * loop.dt, duration)
+            loop.targets = {s: pose(start[s][0], start[s][1], center, fraction) for s in SIDES}
+            loop.tick()
+            if loop.fault is not None:
+                break
+            worst = max(worst, *(e[0] for e in loop.errors().values()))
+        errors = loop.errors()
+        truth = planar_pose(loop.plant.data)
+        odom = np.asarray(loop.plant.read_odometry()['odom'])
+        start_xy, start_rotation = loop.odometry_frame[0][:2], loop.odometry_frame[1][:2, :2]
+        truth_in_odom = np.r_[start_rotation.T @ (truth[:2] - start_xy), truth[2] - planar_pose_from(loop.odometry_frame)]
+        results[name] = dict(
+            worst_mm=worst, final_mm=max(e[0] for e in errors.values()),
+            final_deg=max(e[1] for e in errors.values()),
+            base_travel_m=float(np.linalg.norm(truth[:2] - base_start[:2])),
+            base_turn_deg=float(np.degrees(truth[2] - base_start[2])),
+            odom_error_mm=float(1000 * np.linalg.norm(odom[:2] - truth_in_odom[:2])),
+            faults=loop.faults - faults_before, fault=loop.fault, status=loop.status)
+        r = results[name]
+        print(f'{name:<12} hand worst {r["worst_mm"]:6.1f} mm  final {r["final_mm"]:5.2f} mm / {r["final_deg"]:4.2f} deg  '
+              f'base moved {r["base_travel_m"]:.2f} m, turned {r["base_turn_deg"]:5.1f} deg  '
+              f'odom err {r["odom_error_mm"]:.1f} mm  faults {r["faults"]}  {r["status"]}', flush=True)
+        if loop.fault is not None:
+            break
+    return results
+
+
+def planar_pose_from(frame):
+    return float(np.arctan2(frame[1][1, 0], frame[1][0, 0]))
 
 
 def run_viewer(loop, output):
@@ -232,6 +349,7 @@ def run_viewer(loop, output):
     show_plant()
     write_handles()
     render_every = max(1, round((1 / 60) / loop.dt))
+    mode = 'whole-body PinkIK (base moves)' if loop.whole_body else 'single-process PinkIK + MIT plant'
     with mujoco.viewer.launch_passive(model, data, key_callback=events.put,
                                       show_left_ui=False, show_right_ui=False) as viewer:
         viewer.cam.lookat[:] = data.body(BASE).xpos + np.array([.25, 0, .7])
@@ -239,6 +357,7 @@ def run_viewer(loop, output):
         with viewer.lock():
             viewer.opt.geomgroup[5] = 1
             viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE] = False
+        followed_base = data.body(BASE).xpos.copy()
         next_time = time.perf_counter()
         tick = 0
         while viewer.is_running():
@@ -265,12 +384,21 @@ def run_viewer(loop, output):
                 with viewer.lock():
                     show_plant()
                     write_handles()
+                    if loop.whole_body:     # keep the camera on the robot as it drives
+                        base_now = data.body(BASE).xpos.copy()
+                        viewer.cam.lookat[:2] += (base_now - followed_base)[:2]
+                        followed_base = base_now
+                lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
+                         f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
+                         f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg')
+                if loop.whole_body:
+                    odom = loop.plant.read_odometry()['odom']
+                    vx, vy, wz = loop.base_command
+                    lines += (f'\nBase (odometry): x {odom[0]:+.2f} m  y {odom[1]:+.2f} m  yaw {np.degrees(odom[2]):+.0f} deg'
+                              f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
                 viewer.set_texts([
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                     'SIMULATION | single-process PinkIK + MIT plant',
-                     f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
-                     f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
-                     f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg'),
+                     f'SIMULATION | {mode}', lines),
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
                      'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates',
                      'R / Space: reset targets / clear fault | Q: quit')])
@@ -285,20 +413,39 @@ def run_viewer(loop, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--profile', type=Path, default=DEFAULT_PROFILE)
+    parser.add_argument('--whole-body', action='store_true',
+                        help='let the base move as part of the IK (profile x7-gp80-whole-body-sim-v1)')
+    parser.add_argument('--profile', type=Path, default=None)
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
-    parser.add_argument('--headless', type=float, metavar='SECONDS', help='run a scripted self-test without a window')
+    parser.add_argument('--headless', type=float, metavar='SECONDS',
+                        help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
     parser.add_argument('--output', type=Path, default=None)
     parser.add_argument('--auto-reset', type=float, nargs='?', const=.5, default=None, metavar='SECONDS',
                         help='automatically reset the controller this long after an IK fault (default 0.5 s)')
+    odometry = parser.add_argument_group('simulated wheel odometry (--whole-body; defaults are ideal)')
+    odometry.add_argument('--odom-delay', type=float, default=0., metavar='S', help='report latency in seconds')
+    odometry.add_argument('--odom-rate', type=float, default=0., metavar='HZ', help='report rate; 0 = every physics step')
+    odometry.add_argument('--odom-xy-scale', type=float, default=1., help='distance scale error, e.g. 1.02')
+    odometry.add_argument('--odom-yaw-scale', type=float, default=1., help='heading scale error')
+    odometry.add_argument('--odom-xy-noise', type=float, default=0., metavar='M', help='white noise per report on x and y')
+    odometry.add_argument('--odom-yaw-noise', type=float, default=0., metavar='RAD', help='white noise per report on yaw')
     args = parser.parse_args()
-    output = (args.output or PROJECT_ROOT / 'runs' / f'mac_ik_{datetime.now():%Y%m%d_%H%M%S}').resolve()
+    profile = (args.profile or (WHOLE_BODY_PROFILE if args.whole_body else DEFAULT_PROFILE)).resolve()
+    settings = OdometrySettings(delay_s=args.odom_delay, rate_hz=args.odom_rate, xy_scale=args.odom_xy_scale,
+                                yaw_scale=args.odom_yaw_scale, xy_noise_m=args.odom_xy_noise,
+                                yaw_noise_rad=args.odom_yaw_noise)
+    if not args.whole_body and not settings.ideal:
+        parser.error('--odom-* options need --whole-body')
+    prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
+    output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
-    make_adapter, plant, dt = build(output, args.profile.resolve(), args.posture)
+    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
-    loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset)
+    loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
     try:
-        if args.headless:
+        if args.headless is not None and args.whole_body:
+            run_whole_body_moves(loop)
+        elif args.headless:
             run_headless(loop, args.headless)
         else:
             run_viewer(loop, output)
