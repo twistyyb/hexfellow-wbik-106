@@ -1,6 +1,7 @@
 # Hexfellow Deploy (handover copy)
 
-> **Team note:** read [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) first. It lists what has been verified and where these docs are out of date.
+> **Team note:** our project (whole-body table wiping), owners and deadlines are in [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
+> Read [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) first. It lists what has been verified and where these docs are out of date.
 
 Deployment runtime for the **Hexfellow Maver X4** mobile manipulator (swerve base, lift,
 two 7-DoF arms, GP80 grippers, ZED 2i head camera): robot model, IK, control stack and a

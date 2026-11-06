@@ -1,2 +1,3 @@
 @AGENTS.md
 @docs/KNOWN_ISSUES.md
+@docs/PROJECT_PLAN.md
