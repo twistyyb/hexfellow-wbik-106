@@ -33,10 +33,12 @@ dragged targets (world) -> odometry frame (the base pose at startup)
 
 | Piece | File |
 |---|---|
-| Profile: default GP80 profile with the base enabled, base capped at 0.4 m/s and 0.5 rad/s | `robot_resources/config/control/motion_profiles/x7-gp80-whole-body-sim-v1.yaml` |
+| Profile (default): v1 with slower target limits, see Tuning | `robot_resources/config/control/motion_profiles/x7-gp80-whole-body-sim-v2.yaml` |
+| Profile v1, kept for comparison: default GP80 profile with the base enabled, base capped at 0.4 m/s and 0.5 rad/s | `.../x7-gp80-whole-body-sim-v1.yaml` |
 | Schema 24 = schema 23 + base coordinates | `robotics/control/motion_profile.py` |
 | Simulated wheel odometry | `sim/odometry.py`, read with `SimulationPlant.read_odometry()` |
-| Whole-body adapter | `control/whole_body_ik.py`, config `configs/controller/whole_body_sim.yaml` |
+| Whole-body adapter | `control/whole_body_ik.py`, config `configs/controller/whole_body_sim.yaml` (v2, 1.2 rad/s arm cap) |
+| Combined base speed cap for schema 24 | `robotics/control/ik_core.py` (existing `PlanarResultantVelocityLimit`) |
 | Viewer and self-test | `scripts/mac_interactive_ik.py --whole-body` |
 | Tests | `tests/test_whole_body.py` |
 
@@ -53,6 +55,8 @@ nears a joint limit or singularity, or hand error persists; then the anchor cost
 anchor follows at up to 0.3 m/s. These are the default profile's allocator values, not retuned for this.
 
 On an IK fault the arms hold their last good reference and the base is commanded to zero velocity.
+The fault message names the arm joint and the two hard limits that contradicted, e.g.
+`right arm joint 3: JerkLimit needs >= 2.16 but JerkEffortPreviewLimit allows <= 2.11`.
 In simulation the base stops instantly; on hardware this needs a deceleration ramp (see "Not done").
 
 ## Self-test results (ideal odometry)
@@ -61,12 +65,45 @@ Both targets move together; each move takes 6 s and then holds 3 s. Errors are f
 
 | Move | Peak hand error | Final hand error | Base |
 |---|---|---|---|
-| 1 m forward | 2.8 mm | 0.5 mm | 0.90 m |
-| 1 m back | 3.3 mm | 0.3 mm | 1.02 m |
-| 1 m sideways | 3.4 mm | 0.5 mm | 0.96 m |
-| 90° turn about the base | 9.5 mm | 0.4 mm | turned 71° |
+| 1 m forward | 4.7 mm | 0.5 mm | 0.90 m |
+| 1 m back | 5.4 mm | 0.3 mm | 1.00 m |
+| 1 m sideways | 8.5 mm | 0.5 mm | 0.93 m |
+| 90° turn about the base | 8.9 mm | 0.3 mm | turned 72° |
 
-No faults. The arms take whatever the base does not.
+No faults. The arms take whatever the base does not. (With v1, peaks were 2.8–9.5 mm: v2's slower target
+limits make the hands lag a fast drag slightly more.)
+
+## Tuning: faults and base behaviour
+
+**Why the solver faulted (v1).** Scripted linked drags reproduced the viewer's `NoSolutionFound` faults (17 in
+180 moves). Each was two hard limits contradicting on one arm joint moving fast: the jerk limit against the
+effort preview (the joint can't brake within its torque headroom), or the stop-before-joint-limit rule against
+the acceleration or jerk limit. Targets could move at 2 m/s while the base is capped at 0.4 m/s, so the arms
+absorbed fast drags at up to 2.3 rad/s, then the base lurched to catch up.
+
+**The knobs** (80 scripted random linked drags each, plus 1 m and 60° step tests; simulation, one run each):
+
+| Knob | Where | Faults / 80 drags | Base behaviour |
+|---|---|---|---|
+| v1 settings | | 16–22 | Clean steps; 2.1 base reversals per metre in drags |
+| Target limits 2 → 1 m/s (and 12 → 4 m/s², 240 → 60 m/s³; 4 → 1.5 rad/s, 20 → 8 rad/s², 320 → 100 rad/s³) with tracking bandwidth 16 → 8 s⁻¹ | profile `target_limits`, `controller_tuning.target_tracking_bandwidth_s_inv` | 4 | Overshoot ≤ 2 mm |
+| Arm runtime cap 1.2 rad/s | adapter `arm_velocity_limit_rad_s` | 8 | Overshoot ≤ 8 mm |
+| **Both (v2 default)** | | **1–2** | Overshoot ≤ 7–10 mm; 0.8 reversals per metre |
+| Base takes more of the shared motion (`base_common_translation_share` 0.22 → 0.6) | allocator | 13 alone, 4 with slower targets | Little change |
+| Gentler base acceleration and jerk | `body_limits` | **40** | Much worse: arms absorb even more |
+| Target limits 0.5 m/s without lowering the bandwidth | profile | 0 | **Broken:** a fast drag stalls; the smoother can't track |
+
+Lower target limits and the tracking bandwidth must change together. The arm cap can add a
+"measured overspeed" fault if a joint is already faster than the cap; seen with the cap alone, not with v2.
+
+**Combined base speed.** v1 capped x and y separately, so diagonal motion reached 0.51 m/s. Schema-24
+profiles now use the core's existing 16-gon resultant limit, so the combined speed stays at 0.36 m/s
+(0.4 m/s × the 0.9 reference fraction). Overspeed recovery is unchanged.
+
+**Oscillation.** Not reproduced in clean step tests. Likely sources and their knobs: the base engaging and
+releasing near its threshold (`base_enter_distance_m` 0.07, `base_exit_distance_m` 0.03, `release_dwell_s`);
+fault stops and resets; per-axis saturation (now fixed). Base direction reversals per metre of travel in
+random drags fell from 2.1 to 0.8 with v2, but that measure includes legitimate direction changes.
 
 ## Odometry settings
 

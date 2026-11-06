@@ -13,7 +13,8 @@ WORKSPACE = activate(Path(__file__).resolve().parents[1])
 from hexfellow_deploy.robotics.control.motion_profile import MOTION_PROFILE_DIR, load_motion_profile
 from hexfellow_deploy.sim.odometry import OdometrySettings, SimulatedOdometry
 
-WHOLE_BODY = "x7-gp80-whole-body-sim-v1"
+WHOLE_BODY = "x7-gp80-whole-body-sim-v2"
+WHOLE_BODY_V1 = "x7-gp80-whole-body-sim-v1"
 FIXED_BASE = "x7-gp80-general-trajectory-sim-v2"
 
 
@@ -28,6 +29,9 @@ def _profile_variant(tmp_path, source, **changes):
 def test_whole_body_profile_is_schema_24_with_base_and_default_stays_fixed():
     whole_body, fixed = load_motion_profile(WHOLE_BODY), load_motion_profile(FIXED_BASE)
     assert (whole_body.schema_version, whole_body.base_control_enabled) == (24, True)
+    assert load_motion_profile(WHOLE_BODY_V1).base_control_enabled
+    # v2 keeps targets within what the arms can brake from when the base lags behind.
+    assert whole_body.target_linear_velocity_m_s == 1. and whole_body.target_angular_velocity_rad_s == 1.5
     assert (fixed.schema_version, fixed.base_control_enabled) == (23, False)
     assert whole_body.control_dt_s == fixed.control_dt_s == .01
 
@@ -138,5 +142,39 @@ def test_whole_body_loop_drives_the_base_to_reach_a_far_target(tmp_path):
         stale = dict(plant.read_odometry(), received_s=plant.read_odometry()["received_s"] - 1.)
         with pytest.raises(RuntimeError, match="stale"):
             loop.adapter.step(script.packet(plant.read()), stale)
+    finally:
+        plant.close()
+
+
+def test_shipped_whole_body_config_caps_arm_speed_and_uses_v2():
+    settings = yaml.safe_load((WORKSPACE / "configs/controller/whole_body_sim.yaml").read_text())
+    assert settings["motion_profile"] == WHOLE_BODY
+    assert settings["arm_velocity_limit_rad_s"] == 1.2
+
+
+def test_fault_message_names_the_conflicting_joint_and_limits():
+    from hexfellow_deploy.control.whole_body_ik import describe_conflicts
+    message = describe_conflicts({"scalar_conflicts": [dict(
+        joint="maver_x4_asm_7_urdf_SLDASM2_joint_3", lower_constraint="JerkLimit", minimum_velocity=2.16,
+        upper_constraint="JerkEffortPreviewLimit", maximum_velocity=2.11)]})
+    assert message == "; right arm joint 3: JerkLimit needs >= 2.16 but JerkEffortPreviewLimit allows <= 2.11"
+    assert describe_conflicts(None) == ""
+
+
+def test_whole_body_base_speed_is_capped_as_a_combined_planar_speed(tmp_path):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        start = dict(loop.targets)
+        peak = 0.
+        for i in range(int(4. / dt)):
+            shift = 1.2 * script._smooth(i * dt, 2.5)
+            loop.targets = {s: (p + [shift, shift, 0.], r) for s, (p, r) in start.items()}
+            loop.tick()
+            peak = max(peak, float(np.hypot(*loop.base_command[:2])))
+        assert loop.faults == 0
+        limit = load_motion_profile(WHOLE_BODY).base_linear_velocity_m_s
+        assert .25 < peak <= limit + 1e-6       # diagonal motion no longer reaches sqrt(2) times the cap
     finally:
         plant.close()

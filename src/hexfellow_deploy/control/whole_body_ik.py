@@ -38,6 +38,21 @@ def passthrough_base_estimate(report, control_timestamp_s):
     return np.asarray(report['odom'], dtype=float), np.array([c*vx - s*vy, s*vx + c*vy, wz])
 
 
+def _joint_label(name):
+    for side, part in (("right", "SLDASM2_joint_"), ("left", "SLDASM_joint_")):
+        if part in name:
+            return f"{side} arm joint {name.rsplit('_', 1)[-1]}"
+    return {LIFT: "lift"}.get(name, name)
+
+
+def describe_conflicts(details):
+    """Name the joint whose hard limits contradict, from the core's QP failure capture."""
+    conflicts = (details or {}).get("scalar_conflicts") or []
+    return "".join(f"; {_joint_label(c['joint'])}: {c['lower_constraint']} needs >= {c['minimum_velocity']:.2f} "
+                   f"but {c['upper_constraint']} allows <= {c['maximum_velocity']:.2f}"
+                   for c in conflicts)
+
+
 class WholeBodyPinkIK(UMIPinkIK):
     """Reuses UMIPinkIK's target handling (track, hold, timing checks); replaces its state model."""
 
@@ -178,7 +193,8 @@ class WholeBodyPinkIK(UMIPinkIK):
                                 target_twists=self.target_twists,
                                 target_accelerations=self.target_accelerations)
         if not result.executable or result.diagnostics.fault:
-            raise RuntimeError(f"Whole-body IK stopped: {result.diagnostics.fault or result.diagnostics.status}")
+            raise RuntimeError(f"Whole-body IK stopped: {result.diagnostics.fault or result.diagnostics.status}"
+                               + describe_conflicts(result.diagnostics.fault_details))
         self.last_result = result
         self.last_source = dict(timestamp_s=measured['timestamp_s'],
                                 joint_positions=dict(measured['joint_positions']),
