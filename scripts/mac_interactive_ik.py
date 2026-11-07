@@ -519,7 +519,9 @@ def main():
     parser.add_argument('--table', type=Path, nargs='?', const=PROJECT_ROOT / 'configs/scenes/wipe_table.yaml', default=None,
                         help='add the wiping table from this description (default configs/scenes/wipe_table.yaml)')
     parser.add_argument('--speed', type=float, default=1., help='viewer playback speed; capped by how fast the sim runs')
-    parser.add_argument('--wipe', action='store_true', help='right hand zigzags along the table (needs --whole-body --table)')
+    parser.add_argument('--sides', type=int, default=4, choices=range(1, 5), help='table sides to wipe with --wipe')
+    parser.add_argument('--wipe', nargs='?', const='zigzag', choices=['zigzag', 'circles'],
+                        help='right hand wipes a lap of the table in this pattern (needs --whole-body --table)')
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -558,9 +560,9 @@ def main():
         else:
             trajectory = None
             if args.wipe:
-                from hexfellow_deploy.wiping.path import zigzag
-                trajectory, duration = zigzag(dict(loop.targets), args.table)
-                print(f'Wiping zigzag: {duration:.0f} s', flush=True)
+                from hexfellow_deploy.wiping.path import wipe_lap
+                trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
+                print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
                        trajectory=trajectory, speed=args.speed)
     finally:

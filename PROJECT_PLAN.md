@@ -139,7 +139,7 @@ To reproduce the items below, run the wipe lap on the `liam` branch: `.venv/bin/
 
 **Week 1 task 2: wiping path** (Liam)
 - [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
-- [ ] Check reach: how far in from the table edge the hand reaches, pointing down at surface height, with the lift locked and the base outside the keep-out
+- [x] Check reach: how far in from the table edge the hand reaches, pointing down at surface height, with the lift locked and the base outside the keep-out
 - [ ] Coverage score in sim: fraction of the tabletop the pad passed over
 - [ ] Run along one long side; report peak and final hand error and coverage
 
