@@ -310,8 +310,14 @@ def load_motion_profile(reference: str | Path | None = None) -> MotionProfile:
     schema_version = int(document.get("schema_version", 0))
     if schema_version in {18, 19, 20}:
         raise ValueError("retired experimental motion-profile schema; use baseline schema 17")
-    if schema_version not in {*range(1, 18), 21, 22, 23}:
+    if schema_version not in {*range(1, 18), 21, 22, 23, 24}:
         raise ValueError("unsupported motion-profile schema")
+    # Schema 24 is schema 23 plus planar base IK coordinates. Every other
+    # contract is validated exactly as schema 23; the declared version is kept.
+    declared_schema_version = schema_version
+    whole_body = schema_version == 24
+    if whole_body:
+        schema_version = 23
     tracking_objective = document.get("tracking_objective", "legacy")
     stationary_arrival = document.get("stationary_arrival", "legacy")
     if tracking_objective not in {"legacy", "normalized_v1"} or stationary_arrival not in {"legacy", "continuous_v1"}:
@@ -831,8 +837,10 @@ def load_motion_profile(reference: str | Path | None = None) -> MotionProfile:
     base_control_enabled = document.get("base_control_enabled", True)
     if not isinstance(base_control_enabled, bool) or (not base_control_enabled and schema_version != 23):
         raise ValueError("removing base IK coordinates requires schema 23")
-    if schema_version == 23 and base_control_enabled:
+    if schema_version == 23 and base_control_enabled and not whole_body:
         raise ValueError("schema 23 requires the 15-variable fixed-base controller")
+    if whole_body and (not base_control_enabled or robot_model is None):
+        raise ValueError("schema 24 requires the 18-variable whole-body controller and an explicit robot model")
     return MotionProfile(
         base_control_enabled=base_control_enabled,
         stationary_redundancy_hold=stationary_hold,
@@ -849,7 +857,7 @@ def load_motion_profile(reference: str | Path | None = None) -> MotionProfile:
         reference_velocity_fraction=reference_velocity_fraction,
         lift_reference_velocity_fraction=lift_reference_velocity_fraction,
         path=path,
-        schema_version=schema_version,
+        schema_version=declared_schema_version,
         profile_id=profile_id,
         sha256=profile_sha256,
         robot="maver_x4",

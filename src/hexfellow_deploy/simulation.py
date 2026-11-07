@@ -72,7 +72,7 @@ class LiftPositionServo:
 
 class SimulationPlant:
     def __init__(self, scene_path, output, *, submit_delay_s=0., effort_limits=None, profile=None,
-                 lift_speed_limit_m_s=.025, realtime=True):
+                 lift_speed_limit_m_s=.025, realtime=True, odometry=None):
         if not np.isfinite(submit_delay_s) or submit_delay_s < 0:
             raise ValueError('Submission delay must be finite and nonnegative')
         if not realtime and submit_delay_s != 0:
@@ -162,6 +162,9 @@ class SimulationPlant:
             for s in ("left", "right") for i, jaw in enumerate(("positive", "negative"))}
         self.gripper_request = dict(left=None, right=None)
         self.base_request = np.zeros(3)
+        from hexfellow_deploy.sim.odometry import SimulatedOdometry
+        # Wheel odometry is the only base pose that leaves the plant.
+        self.odometry = SimulatedOdometry(self.model, self.data, BASE_JOINTS, odometry, time_s=self.clock())
         self._capture()
         self.thread = None
         if self.realtime:
@@ -172,6 +175,7 @@ class SimulationPlant:
         return time.monotonic() if self.realtime else float(self.data.time)
 
     def _capture(self):
+        self.odometry.sample(self.data, self.clock())
         measured = self.sensor.read(self.data.sensordata, self.clock())
         # Plant coordinates go only to the renderer, never the policy topic.
         self.snapshot = dict(measured=measured, received={n: measured["timestamp_s"] for n in ("left","right","theta","base")}, sim_s=float(self.data.time),
@@ -259,6 +263,11 @@ class SimulationPlant:
         self.check()
         return self.snapshot["measured"]
 
+    def read_odometry(self):
+        """Latest delivered wheel-odometry report, separate from the policy sensor packet."""
+        self.check()
+        return self.odometry.read()
+
     def submit(self, sequence, command, mit, *, created_s=None, received=None, measured=None, reference_velocity=None):
         if self.pending is not None:
             raise RuntimeError("An actuator reference is already pending")
@@ -302,4 +311,4 @@ class SimulationPlant:
             maximum_observed_torque_nm=self.max_torque.tolist(),
             maximum_observed_lift_speed_m_s=self.max_lift_speed,
             gravity_compensation='arm_MIT_feedforward_and_lift_inner_servo',
-            lift_servo=self.lift_servo.metadata()), indent=2))
+            lift_servo=self.lift_servo.metadata(), odometry=self.odometry.metadata()), indent=2))

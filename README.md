@@ -74,6 +74,16 @@ hold the last good pose until you press **R** (or use `--auto-reset`).
 Base is stationary and the lift is locked, as in the default profile
 (`x7-gp80-general-trajectory-sim-v2`).
 
+**Whole-body (base moves).** Add `--whole-body` to the viewer or the self-test. The base
+drives when the arms need help, its pose comes from simulated wheel odometry
+(`--odom-*` options add delay, drift and noise), and the lift stays locked. See
+[docs/WHOLE_BODY.md](docs/WHOLE_BODY.md).
+
+```bash
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body
+.venv/bin/python scripts/mac_interactive_ik.py --whole-body --headless 0    # 1 m forward/back/sideways, 90° turn
+```
+
 **5. Benchmarks** run as documented in `docs/GENERAL_IK.md`, e.g.:
 
 ```bash
