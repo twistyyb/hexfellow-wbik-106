@@ -127,10 +127,14 @@ In order, by phase. Pick up any open task in the current phase.
 These four run in parallel from the nominal table values.
 
 **Week 1 task 1: base keep-out and recommended base trajectory** (Eva)
+To reproduce the items below, run the wipe lap on the `liam` branch: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
+
 - [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
 - [ ] Recommended base trajectory around the table, followed as a soft reference
 - [ ] Test in an interactive viewer: drag targets across the table, out of reach and around corners
 - [ ] Report the minimum base-to-table distance, a short video of a corner, and what breaks
+- [ ] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner
+- [ ] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner
 
 **Week 1 task 2: wiping path** (Liam)
 - [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
@@ -150,6 +154,8 @@ These four run in parallel from the nominal table values.
 - [ ] Add the base reference input and the hook for the keep-out constraint
 - [ ] Reduce faults and base yaw oscillation; add odometry delay compensation
 - [ ] Track a circle moving along a line beyond arm reach, with no faults
+- [ ] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it
+- [ ] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner
 
 **Shared by Friday**
 - [ ] Check-In 1 slides, one per task
