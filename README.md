@@ -1,6 +1,6 @@
 # Hexfellow Deploy (handover copy)
 
-> **Team note:** our project (whole-body table wiping), owners and deadlines are in [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
+> **Team note:** the scope, tasks and deadlines for our project (whole-body table wiping) are in [PROJECT_PLAN.md](PROJECT_PLAN.md).
 > Read [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) first. It lists what has been verified and where these docs are out of date.
 
 Deployment runtime for the **Hexfellow Maver X4** mobile manipulator (swerve base, lift,

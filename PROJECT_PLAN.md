@@ -1,0 +1,193 @@
+# Project plan: whole-body table wiping
+
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-07. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+
+## Goal
+The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
+
+Deliverables: a demo on the real robot (Dec 10-11; 10 min talk, 3 min Q&A) and a website report (due Dec 18, 11:59 pm). A sim-only demo is not an acceptable final result.
+
+## Demo levels
+| Level | Demo |
+|---|---|
+| Must have | Wipe one long side of the table continuously, with the base keep-out enforced |
+| Target | Full lap of the table, corners included |
+| Stretch | Pick, hold and replace one object during wiping |
+
+Throughout, the table is sensed from ArUco markers on its corners using the head camera, and a fixed wiping path is projected onto the sensed surface.
+
+## Stretch goals, in order
+1. **Object in the path:** sense an object on the table, pick it up with the other hand before the path reaches it, wipe underneath, then put it back. One object at a time; a cube first, then an empty can.
+2. **Objects that can't be picked up:** decide whether an object can be moved (for example, a desktop PC can't). If not, replan the wipe path online to cover the table around it.
+3. **Marker-free table detection:** for example, RANSAC plane fitting on head camera depth.
+4. **Vertical surface:** wipe a vertical rectangle.
+
+Wiping with both hands is dropped for now.
+
+## Evaluation
+- **Comparison:** the same table wiped three ways: base locked, drive-stop-wipe, and full whole-body.
+- **Metrics:**
+
+| Metric | Why |
+|---|---|
+| Completion time | Main comparison between the three |
+| Surface area covered, as a fraction of the table | Sim coverage score from the pad's path |
+| Hand-to-path error, including height | Whether the pad actually touches the surface |
+| Minimum base-to-table distance, and keep-out violations | Must stay above zero, with no violations |
+| Base path length and smoothness | Shows how whole-body motion differs from the baselines |
+
+- On hardware, success is judged visually for now. Sim runs log all the metrics above.
+
+## Assumptions
+- The table is rectangular, level, and has about 0.7 m of clear floor on all sides.
+- Its size is sensed, not known in advance. The center of a large table may be out of reach; covered area is maximized, not required to be 100%.
+- The lift is locked at a height chosen for reaching the table surface, not at today's default.
+- The base footprint is to be measured, and is treated as a circle for the keep-out.
+- The wiping medium is not chosen yet. Liquids aren't allowed in Cory 105, so cans for the stretch goal must be empty.
+
+## Decisions
+- **Table collision is a hard constraint.** The base stays outside the table footprint, inflated by the base's size plus a margin.
+- **Base path is soft.** A recommended base trajectory around the table guides the solver through a soft reference. The base is never commanded directly.
+- **Simulator truth only for scoring.** The true table and base pose may check results, never feed control.
+- **Classical first.** Each part gets a working classical version first. Learned methods are welcome after that, to improve on it or replace it.
+- **Workflow:** no PRs. Each person works on their own branch (`bryan`, `eva`, `liam`, `varun`), merges `main` into it often, and merges it into `main` once it runs.
+- **Out of scope:** obstacle avoidance beyond the table keep-out (no control barrier functions, Hamilton-Jacobi reachability or velocity obstacles); moving obstacles or people.
+
+## Components and interfaces
+Everything reads one shared table description, `configs/scenes/wipe_table.yaml`: table size, surface height, pose in the odometry frame (the base pose at startup), and the ArUco dictionary, marker IDs, sizes and corner positions. Until the detector works, its nominal values stand in for sensing.
+
+| Data | From → to | Contents |
+|---|---|---|
+| Table description | Table sensing → keep-out, wipe path | Corners and surface height in the odometry frame, with a timestamp |
+| Wiping trajectory | Wipe path → whole-body IK | Hand pose, twist and acceleration as functions of time, in the odometry frame |
+| Base reference | Keep-out and base trajectory → whole-body IK | Base x, y, yaw as a function of time, plus how strongly to follow it |
+| Keep-out constraint | Keep-out → whole-body IK | Table polygon, margin, base footprint radius |
+
+The controller gets the base pose from wheel odometry, never from simulator truth; Bryan's branch simulates odometry, and the `robotics/` controller on `main` still reads it from MuJoCo. Markers seen during a run can correct its drift relative to the table.
+
+## Open questions
+| Question | Suggested default |
+|---|---|
+| Which controller: Bryan's GP80 whole-body adapter (`control/whole_body_ik.py` on `bryan/whole-body-drag`), the `robotics/` `MaverX4PinkController`, or mink or PyRoki? | Undecided |
+| How does the keep-out behave where the base swings around a corner? | Settle in sim during week 1 |
+| Contact: there's no force sensor | Aim slightly below the surface and let a soft pad compress, with the arm's servo stiffness as the spring. Needs table height to a few mm |
+| Who sets wiping speed: the path or the solver? | The path gives a nominal speed that slows at corners; the solver reports where it can't keep up |
+| Tolerances for table sensing and path tracking | Set once the wiping medium is chosen |
+
+## Risks
+| Risk | Impact |
+|---|---|
+| Head camera calibration is provisional; error is estimated at roughly 1.5 cm per metre of range, not measured | Table height error may decide whether the pad touches |
+| The table is described in the odometry frame, and odometry drifts | The table's position relative to the robot degrades over a run unless markers re-anchor it |
+| The solver only knows about self-collision | Arm-to-table contact isn't modeled |
+| Self-collision is off today | Must be on before both arms work together (stretch goal) |
+
+
+## Roadmap
+Tasks after week 1 are assigned as they come up.
+
+### Order of work
+```mermaid
+flowchart LR
+    M[Decide the<br/>controller] --> F[Shared table description<br/>wipe_table.yaml]
+    F --> K[Keep-out and<br/>base trajectory]
+    F --> W[Wipe path]
+    F --> IK[Whole-body IK<br/>tracks a trajectory]
+    F --> S[Table scene and<br/>ArUco table pose]
+    K --> E[End-to-end sim]
+    W --> E
+    IK --> E
+    S --> E
+    E --> H[Wipe on hardware]
+    B[Hardware measurements<br/>once the robot arrives] --> H
+    H --> V[Evaluation]
+```
+Everything starts from the shared table description. Until sensing works, the other tasks use its nominal values.
+
+### Timeline
+| Week | Dates | Course deadline | Work | Done when |
+|---|---|---|---|---|
+| 12 | Nov 9-13 | Check-In 1 (15-30 min with a GSI) | Decide the controller; shared table description; the four week 1 sim tasks | Each week 1 task meets its "done by Friday" |
+| 13 | Nov 16-20 | Material purchases close Nov 20, 12 pm | Integration in sim; robot access and first hardware measurements; orders in by Nov 18 | Must-have demo works in sim; robot measured |
+| 14 | Nov 23-27 | Check-In 2 (Thanksgiving Nov 26) | First wipe on hardware, one long side; object pickup in sim | Must-have demo on the robot; pickup works in sim |
+| 15 | Nov 30-Dec 4 | ISG help ends Dec 4 | Full lap; object pickup on hardware; trial runs for the metrics | Target demo on the robot; metrics collected |
+| 16 | Dec 7-11 | Demos Dec 10-11 | Code freeze Dec 8; rehearse; backup video | Demo given |
+| Finals | Dec 14-18 | Website report Dec 18, 11:59 pm | Videos, results, design write-up | Report submitted |
+
+## Tasks
+In order, by phase. Pick up any open task in the current phase.
+
+### 1. Setup
+- [ ] Decide the controller (see open questions above)
+- [ ] Write `configs/scenes/wipe_table.yaml` with nominal table values
+- [ ] Agree the four interfaces above
+
+### 2. Week 1 sim tasks
+These four run in parallel from the nominal table values.
+
+**Week 1 task 1: base keep-out and recommended base trajectory** (Eva)
+- [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
+- [ ] Recommended base trajectory around the table, followed as a soft reference
+- [ ] Test in an interactive viewer: drag targets across the table, out of reach and around corners
+- [ ] Report the minimum base-to-table distance, a short video of a corner, and what breaks
+
+**Week 1 task 2: wiping path** (Liam)
+- [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
+- [ ] Check reach: can the hand reach the table surface with the lift locked, and at which lift and table heights?
+- [ ] Coverage score in sim: fraction of the tabletop the pad passed over
+- [ ] Run along one long side; report peak and final hand error and coverage
+
+**Week 1 task 3: table pose from ArUco** (Varun)
+- [ ] Build the shared sim table scene with ArUco markers on its corners
+- [ ] Render the head camera (`policy_rgb`), detect the markers, and convert the table pose to the robot frame
+- [ ] Check what the head and wrist camera calibrations are good for
+- [ ] Report pose and height error from several robot positions, and which markers stay visible as the robot moves
+- [ ] If time: detect the cube on the table
+
+**Week 1 task 4: whole-body IK follows a general trajectory** (Bryan)
+- [ ] Track time-parameterized hand trajectories (pose plus velocity) smoothly
+- [ ] Add the base reference input and the hook for the keep-out constraint
+- [ ] Reduce faults and base yaw oscillation; add odometry delay compensation
+- [ ] Track a circle moving along a line beyond arm reach, with no faults
+
+**Shared by Friday**
+- [ ] Check-In 1 slides, one per task
+- [ ] Ask the GSI: is the Hexfellow approved, and is simulating until it arrives fine?
+- [ ] Message the robot owners: access dates and gantry, whether the robot and camera calibrations match the repo, base limits with the arms on
+
+### 3. Integration in sim
+- [ ] Pass the sensed table description to the keep-out and path automatically
+- [ ] Follow the full wipe path with the keep-out and base reference active; fix the parts the solver can't follow
+- [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
+- [ ] One script that runs sensing, keep-out, path and IK end to end
+- [ ] Log the evaluation metrics above for every run
+- [ ] Baselines on the same table: base locked, and drive-stop-wipe
+- [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
+
+### 4. Hardware: first wipe
+- [ ] Measure odometry delay and drift, and base deceleration on the gantry
+- [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
+- [ ] Check the GP80 holds the pad
+- [ ] Re-anchor the table to odometry from markers during a run
+- [ ] Confirm the keep-out at slow speed next to the real table
+- [ ] Wipe one long side on the robot, slow first
+
+### 5. Object pickup in sim
+Runs alongside phase 4.
+- [ ] Turn self-collision on for two-arm work
+- [ ] Detect the cube on the sim table from the head camera
+- [ ] Check whether the wipe path crosses it, and when the hand will reach it
+- [ ] Pick it up with the left hand before the path arrives, while the right hand keeps wiping
+- [ ] Hold it clear of the right arm while the area underneath is wiped, then put it back
+- [ ] Repeat with an empty can
+
+### 6. Hardware: full lap and object
+- [ ] Full lap of the table, corners included
+- [ ] Detect the real object on the head camera
+- [ ] Pick, wipe underneath and replace on the robot, slow first
+- [ ] Trial runs: whole-body against both baselines
+
+### 7. Freeze, demo and report
+- [ ] Code freeze Dec 8
+- [ ] Rehearse; record a backup video
+- [ ] Website report with videos, results and design write-up

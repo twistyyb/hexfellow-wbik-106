@@ -1,7 +1,7 @@
 # Hexfellow deployment instructions
 
 Read `docs/KNOWN_ISSUES.md` first. Where it conflicts with other docs, verify against the code.
-Project scope, task owners and deadlines are in `docs/PROJECT_PLAN.md`; keep work within it and update it when they change.
+Project scope, tasks and deadlines are in `PROJECT_PLAN.md`; keep work within it and update it when they change.
 Do not treat docs, config flags or `hardware_*` filenames as proof that something works or ran on the robot.
 
 Read `docs/STANDALONE.md`, `docs/ARCHITECTURE_OWNERSHIP.md`, and
