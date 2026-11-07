@@ -48,6 +48,7 @@ Wiping with both hands is dropped for now.
 ## Decisions
 - **Table collision is a hard constraint.** The base stays outside the table footprint, inflated by the base's size plus a margin.
 - **Base path is soft.** A recommended base trajectory around the table guides the solver through a soft reference. The base is never commanded directly.
+- **Controller:** Bryan's GP80 whole-body adapter (`control/whole_body_ik.py`, `docs/WHOLE_BODY.md`). It has the GP80 the robot uses, takes the base pose from odometry, and runs on the deployment stack that leads to the hardware.
 - **Simulator truth only for scoring.** The true table and base pose may check results, never feed control.
 - **Classical first.** Each part gets a working classical version first. Learned methods are welcome after that, to improve on it or replace it.
 - **Workflow:** no PRs. Each person works on their own branch (`bryan`, `eva`, `liam`, `varun`), merges `main` into it often, and merges it into `main` once it runs.
@@ -63,12 +64,11 @@ Everything reads one shared table description, `configs/scenes/wipe_table.yaml`:
 | Base reference | Keep-out and base trajectory → whole-body IK | Base x, y, yaw as a function of time, plus how strongly to follow it |
 | Keep-out constraint | Keep-out → whole-body IK | Table polygon, margin, base footprint radius |
 
-The controller gets the base pose from wheel odometry, never from simulator truth; Bryan's branch simulates odometry, and the `robotics/` controller on `main` still reads it from MuJoCo. Markers seen during a run can correct its drift relative to the table.
+The controller gets the base pose from wheel odometry, never from simulator truth; in sim, odometry is simulated. Markers seen during a run can correct its drift relative to the table.
 
 ## Open questions
 | Question | Suggested default |
 |---|---|
-| Which controller: Bryan's GP80 whole-body adapter (`control/whole_body_ik.py` on `bryan/whole-body-drag`), the `robotics/` `MaverX4PinkController`, or mink or PyRoki? | Undecided |
 | How does the keep-out behave where the base swings around a corner? | Settle in sim during week 1 |
 | Contact: there's no force sensor | Aim slightly below the surface and let a soft pad compress, with the arm's servo stiffness as the spring. Needs table height to a few mm |
 | Who sets wiping speed: the path or the solver? | The path gives a nominal speed that slows at corners; the solver reports where it can't keep up |
@@ -89,7 +89,7 @@ Tasks after week 1 are assigned as they come up.
 ### Order of work
 ```mermaid
 flowchart LR
-    M[Decide the<br/>controller] --> F[Shared table description<br/>wipe_table.yaml]
+    M[Merge the whole-body<br/>stack into main] --> F[Shared table description<br/>wipe_table.yaml]
     F --> K[Keep-out and<br/>base trajectory]
     F --> W[Wipe path]
     F --> IK[Whole-body IK<br/>tracks a trajectory]
@@ -107,7 +107,7 @@ Everything starts from the shared table description. Until sensing works, the ot
 ### Timeline
 | Week | Dates | Course deadline | Work | Done when |
 |---|---|---|---|---|
-| 12 | Nov 9-13 | Check-In 1 (15-30 min with a GSI) | Decide the controller; shared table description; the four week 1 sim tasks | Each week 1 task meets its "done by Friday" |
+| 12 | Nov 9-13 | Check-In 1 (15-30 min with a GSI) | Merge the whole-body stack; shared table description; the four week 1 sim tasks | Each week 1 task meets its "done by Friday" |
 | 13 | Nov 16-20 | Material purchases close Nov 20, 12 pm | Integration in sim; robot access and first hardware measurements; orders in by Nov 18 | Must-have demo works in sim; robot measured |
 | 14 | Nov 23-27 | Check-In 2 (Thanksgiving Nov 26) | First wipe on hardware, one long side; object pickup in sim | Must-have demo on the robot; pickup works in sim |
 | 15 | Nov 30-Dec 4 | ISG help ends Dec 4 | Full lap; object pickup on hardware; trial runs for the metrics | Target demo on the robot; metrics collected |
@@ -118,7 +118,8 @@ Everything starts from the shared table description. Until sensing works, the ot
 In order, by phase. Pick up any open task in the current phase.
 
 ### 1. Setup
-- [ ] Decide the controller (see open questions above)
+- [x] Decide the controller: Bryan's whole-body stack
+- [ ] Merge `bryan/whole-body-drag` into `main`
 - [ ] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
 
