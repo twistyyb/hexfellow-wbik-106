@@ -84,6 +84,19 @@ drives when the arms need help, its pose comes from simulated wheel odometry
 .venv/bin/python scripts/mac_interactive_ik.py --whole-body --headless 0    # 1 m forward/back/sideways, 90° turn
 ```
 
+**Table wiping (our project).** `--table` adds the table from `configs/scenes/wipe_table.yaml`, with
+ArUco markers on its corners. `--wipe` drives the right hand around it and paints the area the sponge
+covered green, with the percentage on screen. `--speed` plays back faster than real time.
+
+```bash
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table                       # drag targets next to the table
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3      # zigzag lap
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe circles --sides 3
+.venv/bin/python scripts/wipe_reach.py --tilt-deg 30                                        # reach in from the table edge
+```
+`--sides 1-4` sets how many sides to wipe; the full lap (4) currently faults at the third corner
+(see `PROJECT_PLAN.md`).
+
 **5. Benchmarks** run as documented in `docs/GENERAL_IK.md`, e.g.:
 
 ```bash

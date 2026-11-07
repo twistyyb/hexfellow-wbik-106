@@ -399,7 +399,7 @@ class BaseTrail:
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
 
 
-def run_viewer(loop, output, linked=False, trajectory=None, speed=1.):
+def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -476,6 +476,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1.):
                     loop.targets = trajectory(tick * loop.dt)
             loop.tick()
             tick += 1
+            if coverage is not None:
+                coverage.update(site_world(loop.plant.data, 'right')[0])
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
@@ -487,6 +489,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1.):
                         followed_base = base_now
                         trail.update(base_now)
                         trail.draw(viewer.user_scn)
+                    if coverage is not None:
+                        coverage.draw(viewer.user_scn)
                 lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
                          f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
                          f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg')
@@ -495,6 +499,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1.):
                     vx, vy, wz = loop.base_command
                     lines += (f'\nBase (odometry): x {odom[0]:+.2f} m  y {odom[1]:+.2f} m  yaw {np.degrees(odom[2]):+.0f} deg'
                               f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
+                if coverage is not None:
+                    lines += f'\nTable covered: {100 * coverage.fraction:.1f}%'
                 viewer.set_texts([
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,
                      f'SIMULATION | {mode}', lines),
@@ -558,13 +564,15 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            trajectory = None
+            trajectory = coverage = None
             if args.wipe:
+                from hexfellow_deploy.wiping.coverage import Coverage
+                coverage = Coverage(args.table)
                 from hexfellow_deploy.wiping.path import wipe_lap
                 trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
                 print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
-                       trajectory=trajectory, speed=args.speed)
+                       trajectory=trajectory, speed=args.speed, coverage=coverage)
     finally:
         plant.close()
 

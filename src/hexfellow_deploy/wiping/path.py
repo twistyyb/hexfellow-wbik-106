@@ -28,11 +28,11 @@ def tilted_down(rotation, toward, tilt_deg, fraction=1.0):
 
 
 def wipe_lap(start, table_path=TABLE_CONFIG, pattern="zigzag", sides=4, band=(0.03, 0.28), end_margin=0.03,
-             stroke_spacing_m=None, stroke_period_s=3.0, clearance=0.03, tilt_deg=30.0, lead_in_s=4.0, corner_s=10.0):
+             stroke_spacing_m=0.09, stroke_period_s=3.0, clearance=0.03, tilt_deg=30.0, lead_in_s=4.0, corner_s=10.0):
     """Right hand wipes the reachable band of each side in turn, going around the table.
 
     pattern: "zigzag" sweeps back and forth across the band; "circles" traces circles as wide as the band.
-    stroke_spacing_m: how far along the edge the hand moves per stroke (default 9 cm zigzag, 18 cm circles).
+    stroke_spacing_m: how far along the edge the hand moves per stroke.
 
     Sides start with the near long side and continue around its left-hand end. Each side repeats the same
     pattern; at a corner the hand, its tilt and the left hand turn 90 degrees together. The left hand
@@ -40,8 +40,7 @@ def wipe_lap(start, table_path=TABLE_CONFIG, pattern="zigzag", sides=4, band=(0.
     start: {side: (position, rotation)} in the odometry frame. Returns (pose(t) -> same form, duration_s).
     """
     table = yaml.safe_load(Path(table_path).read_text())["table"]
-    spacing = stroke_spacing_m or (0.18 if pattern == "circles" else 0.09)
-    advance_m_s = spacing / stroke_period_s
+    advance_m_s = stroke_spacing_m / stroke_period_s
     x0, y0, yaw = table["pose_odometry_xyyaw"]
     depth, width = table["size_m"]
     z = table["surface_height_m"] + clearance
