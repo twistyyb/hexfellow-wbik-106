@@ -28,3 +28,11 @@ Read `docs/STANDALONE.md`, `docs/ARCHITECTURE_OWNERSHIP.md`, and
   tests require the hardware extra but open no devices. Run calibration tests in
   a separate process with `MUJOCO_GL=egl` to keep calibration tool imports separate from runtime tests. Exercise standalone import rejection and shared simulation when
   changing dependency ownership. GUI changes also require an actual viewer test.
+
+## Code style for project work
+- Keep code minimal. Reuse existing code and the standard library before writing new code.
+- No new dependencies without team agreement.
+- Minimal to no comments. Name things clearly instead.
+- No speculative abstractions, config options or fallbacks for cases that don't exist yet.
+- Put new project code in its own module; don't grow `ik_core.py` beyond small hooks.
+- Commits: one descriptive subject line, no body.
