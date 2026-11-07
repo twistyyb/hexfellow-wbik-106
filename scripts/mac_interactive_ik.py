@@ -399,7 +399,7 @@ class BaseTrail:
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
 
 
-def run_viewer(loop, output, linked=False):
+def run_viewer(loop, output, linked=False, trajectory=None, speed=1.):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -440,7 +440,7 @@ def run_viewer(loop, output, linked=False):
     events = queue.SimpleQueue()
     show_plant()
     write_handles()
-    render_every = max(1, round((1 / 60) / loop.dt))
+    render_every = max(1, round(speed * (1 / 60) / loop.dt))
     mode = 'whole-body PinkIK (base moves)' if loop.whole_body else 'single-process PinkIK + MIT plant'
     with mujoco.viewer.launch_passive(model, data, key_callback=events.put,
                                       show_left_ui=False, show_right_ui=False) as viewer:
@@ -472,6 +472,8 @@ def run_viewer(loop, output, linked=False):
                     read_handles(handle_side[viewer.perturb.select])
                 else:
                     viewer.perturb.active = 0   # only the red handles are draggable
+                if trajectory is not None and loop.fault is None:
+                    loop.targets = trajectory(tick * loop.dt)
             loop.tick()
             tick += 1
             if tick % render_every == 0:
@@ -501,7 +503,7 @@ def run_viewer(loop, output, linked=False):
                      f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
                      'R / Space: reset targets / clear fault | Q: quit')])
                 viewer.sync()
-            next_time += loop.dt
+            next_time += loop.dt / speed
             lag = next_time - time.perf_counter()
             if lag > 0:
                 time.sleep(lag)
@@ -516,6 +518,8 @@ def main():
     parser.add_argument('--profile', type=Path, default=None)
     parser.add_argument('--table', type=Path, nargs='?', const=PROJECT_ROOT / 'configs/scenes/wipe_table.yaml', default=None,
                         help='add the wiping table from this description (default configs/scenes/wipe_table.yaml)')
+    parser.add_argument('--speed', type=float, default=1., help='viewer playback speed; capped by how fast the sim runs')
+    parser.add_argument('--wipe', action='store_true', help='right hand zigzags along the table (needs --whole-body --table)')
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -538,6 +542,8 @@ def main():
                                 yaw_noise_rad=args.odom_yaw_noise)
     if not args.whole_body and not settings.ideal:
         parser.error('--odom-* options need --whole-body')
+    if args.wipe and not (args.whole_body and args.table):
+        parser.error('--wipe needs --whole-body and --table')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -550,7 +556,13 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked)
+            trajectory = None
+            if args.wipe:
+                from hexfellow_deploy.wiping.path import zigzag
+                trajectory, duration = zigzag(dict(loop.targets), args.table)
+                print(f'Wiping zigzag: {duration:.0f} s', flush=True)
+            run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
+                       trajectory=trajectory, speed=args.speed)
     finally:
         plant.close()
 
