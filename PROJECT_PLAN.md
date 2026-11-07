@@ -41,7 +41,8 @@ Wiping with both hands is dropped for now.
 ## Assumptions
 - The table is rectangular, level, and has about 0.7 m of clear floor on all sides.
 - Its size is sensed, not known in advance. The center of a large table may be out of reach; covered area is maximized, not required to be 100%.
-- The lift is locked at a height chosen for reaching the table surface, not at today's default.
+- The lift is locked at today's default height, since it will later need to carry things.
+- The pad is held tilted 30-45° toward the far edge; pointing straight down, the hand reaches only about 0.2 m in from the edge (`scripts/wipe_reach.py`).
 - The base footprint is to be measured, and is treated as a circle for the keep-out.
 - The wiping medium is not chosen yet. Liquids aren't allowed in Cory 105, so cans for the stretch goal must be empty.
 
@@ -134,7 +135,7 @@ These four run in parallel from the nominal table values.
 
 **Week 1 task 2: wiping path** (Liam)
 - [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
-- [ ] Check reach: can the hand reach the table surface with the lift locked, and at which lift and table heights?
+- [ ] Check reach: how far in from the table edge the hand reaches, pointing down at surface height, with the lift locked and the base outside the keep-out
 - [ ] Coverage score in sim: fraction of the tabletop the pad passed over
 - [ ] Run along one long side; report peak and final hand error and coverage
 

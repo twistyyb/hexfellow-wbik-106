@@ -39,6 +39,9 @@ automatically after a short hold.
 """
 from __future__ import annotations
 
+import os
+for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+    os.environ.setdefault(_name, '1')
 import argparse
 import queue
 import time
@@ -66,7 +69,7 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 
 # --------------------------------------------------------------------------- setup
-def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None):
+def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None):
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -87,6 +90,11 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
         return adapter_type(kinematics, adapter_config)
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
+    if table:
+        from hexfellow_deploy.wiping.table import table_entity
+        scene = yaml.safe_load(scene_path.read_text())
+        scene['entities'].append(table_entity(output, table))
+        scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
     plant = SimulationPlant(scene_path, output / 'plant', profile=profile, odometry=odometry,
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
     plant.acquire()
@@ -506,6 +514,8 @@ def main():
     parser.add_argument('--whole-body', action='store_true',
                         help='let the base move as part of the IK (profile x7-gp80-whole-body-sim-v3)')
     parser.add_argument('--profile', type=Path, default=None)
+    parser.add_argument('--table', type=Path, nargs='?', const=PROJECT_ROOT / 'configs/scenes/wipe_table.yaml', default=None,
+                        help='add the wiping table from this description (default configs/scenes/wipe_table.yaml)')
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -531,7 +541,7 @@ def main():
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
-    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings)
+    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
     try:

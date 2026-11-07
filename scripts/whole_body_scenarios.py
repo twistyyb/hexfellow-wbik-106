@@ -5,6 +5,9 @@ Use --lift-damping 270: the scene lift is underdamped and otherwise trips false 
 Run from repo root:
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/whole_body_scenarios.py OUTDIR [--lift-servo | --lift-damping NS_PER_M] [--timestep S] profile [profile...]
 """
+import os
+for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+    os.environ.setdefault(_name, '1')
 import json, sys, tempfile, time, traceback
 from pathlib import Path
 import qpsolvers  # noqa: F401  required import order
