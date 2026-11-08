@@ -120,7 +120,7 @@ In order, by phase. Pick up any open task in the current phase.
 
 ### 1. Setup
 - [x] Decide the controller: Bryan's whole-body stack
-- [ ] Merge `bryan/whole-body-drag` into `main`
+- [x] Merge `bryan/whole-body-drag` into `main`
 - [x] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
 
@@ -128,7 +128,7 @@ In order, by phase. Pick up any open task in the current phase.
 These four run in parallel from the nominal table values.
 
 **Week 1 task 1: base keep-out and recommended base trajectory** (Eva)
-To reproduce the items below, run the wipe lap on the `liam` branch: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
+To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
 
 - [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
 - [ ] Recommended base trajectory around the table, followed as a soft reference
@@ -157,7 +157,7 @@ To reproduce the items below, run the wipe lap on the `liam` branch: `.venv/bin/
 - [ ] Track a circle moving along a line beyond arm reach, with no faults
 - [ ] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it
 - [ ] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner
-- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py` on `liam`)
+- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`)
 
 **Shared by Friday**
 - [ ] Check-In 1 slides, one per task
