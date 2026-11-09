@@ -21,6 +21,13 @@ Simulation only; opens no hardware.
   .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body          # viewer, base moves
   .venv/bin/python   scripts/mac_interactive_ik.py --headless 6          # no window, self-test
   .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --headless 0   # whole-body self-test
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --head-camera
+                                                    # plus a second window: the robot's head camera
+
+--head-camera opens a second window with the simulated head camera (policy_rgb,
+the calibrated ZED intrinsics at 640x360), rendered in its own process from the
+plant's state. With --table, ArUco markers found in that image are outlined and
+listed. Display only; the image and detections do not feed the controller.
 
 Viewer controls: double-click a red sphere to select it; Ctrl+right-drag moves,
 Ctrl+left-drag rotates. 9: link the targets, so dragging one moves both rigidly
@@ -399,7 +406,8 @@ class BaseTrail:
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
 
 
-def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None):
+def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None,
+               head_camera=None, head_camera_fps=15.):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -452,6 +460,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
         followed_base = data.body(BASE).xpos.copy()
         next_time = time.perf_counter()
         tick = 0
+        camera_period = 1. / max(head_camera_fps, 1e-3)
+        next_camera = 0.
         while viewer.is_running():
             while not events.empty():
                 key = events.get()
@@ -478,6 +488,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
             tick += 1
             if coverage is not None:
                 coverage.update(site_world(loop.plant.data, 'right')[0])
+            if head_camera is not None and time.perf_counter() >= next_camera:
+                head_camera.send(loop.plant.data.qpos)
+                next_camera = time.perf_counter() + camera_period
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
@@ -534,6 +547,13 @@ def main():
     parser.add_argument('--output', type=Path, default=None)
     parser.add_argument('--linked', action=argparse.BooleanOptionalAction, default=None,
                         help='dragging one target moves both rigidly (default: on with --whole-body); key 9 toggles')
+    parser.add_argument('--head-camera', action='store_true',
+                        help='open a second window with the robot head camera view (policy_rgb); '
+                             'with --table, ArUco detections are drawn on it')
+    parser.add_argument('--head-camera-fps', type=float, default=15., metavar='HZ',
+                        help='head camera window frame rate (wall clock)')
+    parser.add_argument('--head-camera-scale', type=float, default=2., metavar='X',
+                        help='initial head camera window size as a multiple of 640x360')
     parser.add_argument('--auto-reset', type=float, nargs='?', const=.5, default=None, metavar='SECONDS',
                         help='automatically reset the controller this long after an IK fault (default 0.5 s)')
     odometry = parser.add_argument_group('simulated wheel odometry (--whole-body; defaults are ideal)')
@@ -552,13 +572,20 @@ def main():
         parser.error('--odom-* options need --whole-body')
     if args.wipe and not (args.whole_body and args.table):
         parser.error('--wipe needs --whole-body and --table')
+    if args.head_camera and args.headless is not None:
+        parser.error('--head-camera needs the viewer (no --headless)')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
     make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
+    head_camera = None
     try:
+        if args.head_camera:
+            from hexfellow_deploy.sim.head_camera_window import HeadCameraWindow
+            head_camera = HeadCameraWindow(plant.scene, table=args.table, scale=args.head_camera_scale)
+            head_camera.send(plant.data.qpos)
         if args.headless is not None and args.whole_body:
             run_whole_body_moves(loop)
         elif args.headless:
@@ -572,8 +599,11 @@ def main():
                 trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
                 print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
-                       trajectory=trajectory, speed=args.speed, coverage=coverage)
+                       trajectory=trajectory, speed=args.speed, coverage=coverage,
+                       head_camera=head_camera, head_camera_fps=args.head_camera_fps)
     finally:
+        if head_camera is not None:
+            head_camera.close()
         plant.close()
 
 
