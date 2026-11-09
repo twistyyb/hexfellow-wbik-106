@@ -45,6 +45,16 @@ table (evaluation only; the truth never enters the estimate).
   .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table
   .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --sense-table --headless 0
 
+--cubes N (needs --table) puts N 5 cm cubes on the table at random, seeded with
+--cube-seed, clear of the edges, the markers and each other. --cube X Y puts one
+at X, Y metres in the table frame (origin at the tabletop centre, x away from
+the robot, y left); repeat it for more, and combine it with --cubes. Cubes are
+free bodies: they can be pushed or picked up. Their starting poses are written
+to <run>/cubes.yaml (simulator truth, for scoring).
+
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 3 --head-camera
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cube 0 0.3 --cube -0.1 -0.5
+
 Viewer controls: double-click a red sphere to select it; Ctrl+right-drag moves,
 Ctrl+left-drag rotates. 9: link the targets, so dragging one moves both rigidly
 (on by default with --whole-body; --no-linked turns it off). R / Space: reset
@@ -94,7 +104,8 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 
 # --------------------------------------------------------------------------- setup
-def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None):
+def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
+          cubes=()):
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -119,6 +130,11 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
         from hexfellow_deploy.wiping.table import table_entity
         scene = yaml.safe_load(scene_path.read_text())
         scene['entities'].append(table_entity(output, table))
+        if cubes:
+            from hexfellow_deploy.wiping.obstacles import cube_assemblies, write_cube_truth
+            assemblies = cube_assemblies(table, cubes)
+            scene.setdefault('assemblies', []).extend(assemblies)
+            write_cube_truth(output / 'cubes.yaml', table, cubes, assemblies)
         scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
     plant = SimulationPlant(scene_path, output / 'plant', profile=profile, odometry=odometry,
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
@@ -751,6 +767,11 @@ def main():
                         help='head camera window frame rate (wall clock)')
     parser.add_argument('--head-camera-scale', type=float, default=2., metavar='X',
                         help='initial head camera window size as a multiple of 640x360')
+    parser.add_argument('--cubes', type=int, default=0, metavar='N',
+                        help='put N 5 cm cubes on the table at random (needs --table)')
+    parser.add_argument('--cube', type=float, nargs=2, action='append', default=[], metavar=('X', 'Y'),
+                        help='put a cube at X Y m in the table frame; repeat for more (needs --table)')
+    parser.add_argument('--cube-seed', type=int, default=0, help='random seed for --cubes placement')
     parser.add_argument('--sense-table', action='store_true',
                         help='simulate finding the table from its ArUco markers with the head camera '
                              '(needs --whole-body --table); see the docstring')
@@ -778,6 +799,23 @@ def main():
         parser.error('--wipe needs --whole-body and --table')
     if args.head_camera and args.headless is not None:
         parser.error('--head-camera needs the viewer (no --headless)')
+    if (args.cubes or args.cube) and not args.table:
+        parser.error('--cubes / --cube need --table')
+    if args.cubes < 0:
+        parser.error('--cubes must be zero or more')
+    cubes = [(x, y, 0.) for x, y in args.cube]
+    if args.cubes:
+        from hexfellow_deploy.wiping.obstacles import random_cube_positions
+        try:
+            cubes += random_cube_positions(args.table, args.cubes, seed=args.cube_seed, existing=cubes)
+        except ValueError as error:
+            parser.error(str(error))
+    if cubes:
+        from hexfellow_deploy.wiping.obstacles import cube_assemblies
+        try:
+            cube_assemblies(args.table, cubes)     # checks every cube is on the tabletop
+        except ValueError as error:
+            parser.error(str(error))
     if args.sense_table and not (args.whole_body and args.table):
         parser.error('--sense-table needs --whole-body and --table')
     if args.sense_table and (args.wipe or args.head_camera):
@@ -785,8 +823,10 @@ def main():
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
-    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table)
+    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table, cubes)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
+    for i, (x, y, yaw) in enumerate(cubes):
+        print(f'cube_{i}: table frame x {x:+.3f} m  y {y:+.3f} m  yaw {np.degrees(yaw):+.0f} deg', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
     head_camera = sensing = None
     try:
