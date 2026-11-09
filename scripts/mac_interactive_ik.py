@@ -29,6 +29,22 @@ the calibrated ZED intrinsics at 640x360), rendered in its own process from the
 plant's state. With --table, ArUco markers found in that image are outlined and
 listed. Display only; the image and detections do not feed the controller.
 
+--sense-table (needs --whole-body --table) simulates the robot finding the table
+from the ArUco markers on its corners. The hand targets back away from the table
+(--sense-backoff, default 0.7 m) so the base reverses and the head camera can see
+all four corners. Throughout, the head camera is rendered at the ZED's native
+1920x1080; each marker gets a PnP pose, goes to the base frame by forward
+kinematics and to the odometry frame by the simulated wheel odometry, and the
+sightings are fused into a table pose, size and height
+(hexfellow_deploy.wiping.table_sensing). The camera window shows the detections;
+the viewer draws the sensed table in orange over the real one. The result is
+written to <run>/sensed_table.yaml (same schema as configs/scenes/wipe_table.yaml)
+and <run>/table_sensing.json, which also holds the error against the simulated
+table (evaluation only; the truth never enters the estimate).
+
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table
+  .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --sense-table --headless 0
+
 Viewer controls: double-click a red sphere to select it; Ctrl+right-drag moves,
 Ctrl+left-drag rotates. 9: link the targets, so dragging one moves both rigidly
 (on by default with --whole-body; --no-linked turns it off). R / Space: reset
@@ -50,6 +66,8 @@ import os
 for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
     os.environ.setdefault(_name, '1')
 import argparse
+import json
+import threading
 import queue
 import time
 from datetime import datetime
@@ -403,11 +421,176 @@ class BaseTrail:
             scene.ngeom += 1
 
 
+# --------------------------------------------------------------------------- table sensing
+SENSED = np.array([1., .55, .1, 1.], dtype=np.float32)     # orange: what the robot believes
+
+
+class TableSensing:
+    """Head-camera table sensing driven from the control loop.
+
+    Each request renders the head camera in the camera process at the current
+    joint state and pairs the answer with the wheel-odometry pose read at the
+    same instant. Only joint encoders and odometry go in; simulator truth is
+    used in evaluation() only."""
+
+    def __init__(self, loop, table_path, output, *, visible=True, window_scale=1.5,
+                 render_scale=3., exposure=.5):
+        from hexfellow_deploy.sim.head_camera_window import HeadCameraWindow
+        from hexfellow_deploy.wiping import table_sensing
+        self.ts, self.loop, self.output = table_sensing, loop, Path(output)
+        self.table_path = Path(table_path)
+        self.render_scale = render_scale
+        self.layout = table_sensing.MarkerLayout.from_yaml(table_path)
+        self.estimator = table_sensing.TableEstimator(self.layout)
+        self.lock, self.answered = threading.Lock(), threading.Event()
+        self.pending = {}               # seq -> (sim time, odometry pose)
+        self.seq = 0
+        self.last_seen = []
+        self.log = []
+        self.camera = HeadCameraWindow(loop.plant.scene, table=table_path, scale=window_scale, sense=True,
+                                       render_scale=render_scale, exposure=exposure, visible=visible,
+                                       on_result=self._on_result, base_body=BASE)
+
+    def request(self, wait_s=None):
+        """Ask for one frame at the current state; optionally wait for its answer."""
+        self.seq += 1
+        odom = list(self.loop.plant.read_odometry()['odom'])
+        with self.lock:
+            self.pending[self.seq] = (float(self.loop.plant.data.time), odom)
+        self.answered.clear()
+        if not self.camera.send(self.loop.plant.data.qpos, self.seq):
+            return False
+        if wait_s is not None:
+            self.answered.wait(wait_s)
+        return True
+
+    def _on_result(self, message):
+        with self.lock:
+            entry = self.pending.pop(message['seq'], None)
+            for old in [s for s in self.pending if s < message['seq']]:
+                del self.pending[old]      # skipped by the camera process; never answered
+            if entry is None:
+                return
+            time_s, odom = entry
+            self.last_seen = self.estimator.add(message['markers'], odom)
+            self.log.append(dict(seq=message['seq'], time_s=time_s, odom=odom, used=self.last_seen,
+                                 markers=message['markers'], process_ms=message.get('process_ms')))
+        self.answered.set()
+
+    def estimate(self):
+        with self.lock:
+            return self.estimator.estimate()
+
+    def evaluation(self, estimate):
+        """Error against the simulated table. Scoring only."""
+        return None if estimate is None else self.ts.compare_to_truth(estimate, self.table_path)
+
+    def save(self, quiet=False):
+        estimate = self.estimate()
+        with self.lock:
+            log = list(self.log)
+            frames, rejected = self.estimator.frames, self.estimator.rejected
+        report = dict(estimate=estimate, error_vs_simulated_table=self.evaluation(estimate),
+                      frames=frames, rejected_sightings=rejected, table_description=str(self.table_path),
+                      camera=dict(resolution_wh=[int(round(v * self.render_scale)) for v in
+                                                 self.loop.plant.scene.camera_size_wh]),
+                      log=log)
+        (self.output / 'table_sensing.json').write_text(json.dumps(report, indent=1, default=float))
+        if estimate is not None:
+            self.ts.write_table_description(estimate, self.layout, self.output / 'sensed_table.yaml')
+        if not quiet:
+            print(self.summary(estimate), flush=True)
+            print(f'Wrote {self.output / "sensed_table.yaml"} and table_sensing.json', flush=True)
+        return estimate
+
+    def summary(self, estimate):
+        if estimate is None:
+            return 'Table sensing: fewer than two markers seen; no estimate.'
+        x, y, yaw = estimate['pose_odometry_xyyaw']
+        e = self.evaluation(estimate)
+        return (f'Sensed table: centre x {x:+.3f} m  y {y:+.3f} m  yaw {np.degrees(yaw):+.2f} deg  '
+                f'height {estimate["surface_height_m"]:.3f} m  size {estimate["size_m"][0]:.3f} x {estimate["size_m"][1]:.3f} m '
+                f'(markers {estimate["markers_used"]}, {estimate["frames"]} frames)\n'
+                f'  error vs simulated table: position {e["position_mm"]:.1f} mm  yaw {e["yaw_deg"]:+.2f} deg  '
+                f'height {e["height_mm"]:+.1f} mm  size {e["size_mm"][0]:+.1f} / {e["size_mm"][1]:+.1f} mm')
+
+    def text(self):
+        estimate = self.estimate()
+        lines = f'\nTable sensing: markers in view {self.last_seen or "none"}'
+        if estimate is None:
+            return lines + '  (no estimate yet)'
+        x, y, yaw = estimate['pose_odometry_xyyaw']
+        e = self.evaluation(estimate)
+        return (lines + f'  fused {estimate["markers_used"]}'
+                f'\nSensed table: x {x:+.3f} y {y:+.3f} m yaw {np.degrees(yaw):+.1f} deg h {estimate["surface_height_m"]:.3f} m'
+                f'  {estimate["size_m"][0]:.2f} x {estimate["size_m"][1]:.2f} m'
+                f'\nError (eval only): {e["position_mm"]:.0f} mm  {e["yaw_deg"]:+.1f} deg  height {e["height_mm"]:+.0f} mm')
+
+    def draw(self, scene):
+        """Sensed table outline and fused marker centres, in orange (display only)."""
+        estimate = self.estimate()
+        if estimate is None:
+            return
+        origin, rotation = self.loop.odometry_frame       # odometry frame in the world, for display
+        def world(p):
+            return origin + rotation @ np.asarray(p, dtype=float)
+        height = estimate['surface_height_m'] + .004
+        corners = [world([cx, cy, height]) for cx, cy in estimate['corners_odometry']]
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            if scene.ngeom >= scene.maxgeom:
+                return
+            geom = scene.geoms[scene.ngeom]
+            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), SENSED)
+            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, .008, a, b)
+            scene.ngeom += 1
+        with self.lock:
+            centers = list(self.estimator.marker_centers().values())
+        for center in centers:
+            if scene.ngeom >= scene.maxgeom:
+                return
+            mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE, np.array([.02, 0, 0]),
+                                world(center), np.eye(3).ravel(), SENSED)
+            scene.ngeom += 1
+
+    def close(self):
+        self.camera.close()
+
+
+def look_trajectory(start_targets, backoff_m, move_s=6., hold_s=2.):
+    """Both hand targets back away from the table together, then hold; the
+    whole-body IK reverses the base so the head camera can frame the table.
+    Returns (trajectory(t) -> targets or None once done, duration)."""
+    def trajectory(t):
+        if t > move_s + hold_s:
+            return None
+        a = _smooth(t, move_s)
+        return {s: (start_targets[s][0] + np.array([-backoff_m * a, 0., 0.]), start_targets[s][1]) for s in SIDES}
+    return trajectory, move_s + hold_s
+
+
+def run_sensing_headless(loop, sensing, backoff_m, rate_hz=5.):
+    trajectory, duration = look_trajectory(dict(loop.targets), backoff_m)
+    every = max(1, round(1. / (rate_hz * loop.dt)))
+    for i in range(int(duration / loop.dt) + 1):
+        targets = trajectory(i * loop.dt)
+        if targets is not None and loop.fault is None:
+            loop.targets = targets
+        loop.tick()
+        if i % every == 0:
+            sensing.request(wait_s=10.)
+            if i % (every * 5) == 0:
+                odom = loop.plant.read_odometry()['odom']
+                print(f't={i * loop.dt:4.1f}s  base odom x {odom[0]:+.2f} m  markers in view {sensing.last_seen}  '
+                      f'IK {loop.status}', flush=True)
+    return sensing.save()
+
+
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
 
 
 def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None,
-               head_camera=None, head_camera_fps=15.):
+               head_camera=None, head_camera_fps=15., sensing=None, sensing_rate_hz=5.,
+               trajectory_s=None):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -462,6 +645,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
         tick = 0
         camera_period = 1. / max(head_camera_fps, 1e-3)
         next_camera = 0.
+        next_sense = 0.
+        saved = False
         while viewer.is_running():
             while not events.empty():
                 key = events.get()
@@ -483,7 +668,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                 else:
                     viewer.perturb.active = 0   # only the red handles are draggable
                 if trajectory is not None and loop.fault is None:
-                    loop.targets = trajectory(tick * loop.dt)
+                    targets = trajectory(tick * loop.dt)
+                    if targets is not None:     # None: the scripted motion is over; drags work again
+                        loop.targets = targets
             loop.tick()
             tick += 1
             if coverage is not None:
@@ -491,6 +678,12 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
             if head_camera is not None and time.perf_counter() >= next_camera:
                 head_camera.send(loop.plant.data.qpos)
                 next_camera = time.perf_counter() + camera_period
+            if sensing is not None and time.perf_counter() >= next_sense:
+                sensing.request()
+                next_sense = time.perf_counter() + 1. / max(sensing_rate_hz, 1e-3)
+            if sensing is not None and not saved and trajectory_s is not None and tick * loop.dt > trajectory_s + .5:
+                sensing.save()
+                saved = True
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
@@ -504,6 +697,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                         trail.draw(viewer.user_scn)
                     if coverage is not None:
                         coverage.draw(viewer.user_scn)
+                    if sensing is not None:
+                        sensing.draw(viewer.user_scn)
                 lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
                          f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
                          f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg')
@@ -514,6 +709,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                               f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
                 if coverage is not None:
                     lines += f'\nTable covered: {100 * coverage.fraction:.1f}%'
+                if sensing is not None:
+                    lines += sensing.text()
                 viewer.set_texts([
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,
                      f'SIMULATION | {mode}', lines),
@@ -554,6 +751,13 @@ def main():
                         help='head camera window frame rate (wall clock)')
     parser.add_argument('--head-camera-scale', type=float, default=2., metavar='X',
                         help='initial head camera window size as a multiple of 640x360')
+    parser.add_argument('--sense-table', action='store_true',
+                        help='simulate finding the table from its ArUco markers with the head camera '
+                             '(needs --whole-body --table); see the docstring')
+    parser.add_argument('--sense-backoff', type=float, default=.7, metavar='M',
+                        help='how far the robot backs away to frame the table with --sense-table')
+    parser.add_argument('--sense-rate', type=float, default=5., metavar='HZ',
+                        help='head camera frames per second used for table sensing')
     parser.add_argument('--auto-reset', type=float, nargs='?', const=.5, default=None, metavar='SECONDS',
                         help='automatically reset the controller this long after an IK fault (default 0.5 s)')
     odometry = parser.add_argument_group('simulated wheel odometry (--whole-body; defaults are ideal)')
@@ -574,24 +778,35 @@ def main():
         parser.error('--wipe needs --whole-body and --table')
     if args.head_camera and args.headless is not None:
         parser.error('--head-camera needs the viewer (no --headless)')
+    if args.sense_table and not (args.whole_body and args.table):
+        parser.error('--sense-table needs --whole-body and --table')
+    if args.sense_table and (args.wipe or args.head_camera):
+        parser.error('--sense-table runs on its own (it opens its own camera window); drop --wipe/--head-camera')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
     make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
-    head_camera = None
+    head_camera = sensing = None
     try:
+        if args.sense_table:
+            sensing = TableSensing(loop, args.table, output, visible=args.headless is None)
         if args.head_camera:
             from hexfellow_deploy.sim.head_camera_window import HeadCameraWindow
             head_camera = HeadCameraWindow(plant.scene, table=args.table, scale=args.head_camera_scale)
             head_camera.send(plant.data.qpos)
-        if args.headless is not None and args.whole_body:
+        if args.headless is not None and sensing is not None:
+            run_sensing_headless(loop, sensing, args.sense_backoff, args.sense_rate)
+        elif args.headless is not None and args.whole_body:
             run_whole_body_moves(loop)
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            trajectory = coverage = None
+            trajectory = coverage = trajectory_s = None
+            if sensing is not None:
+                trajectory, trajectory_s = look_trajectory(dict(loop.targets), args.sense_backoff)
+                print(f'Table sensing: backing off {args.sense_backoff:.2f} m over {trajectory_s:.0f} s', flush=True)
             if args.wipe:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
@@ -600,8 +815,13 @@ def main():
                 print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
                        trajectory=trajectory, speed=args.speed, coverage=coverage,
-                       head_camera=head_camera, head_camera_fps=args.head_camera_fps)
+                       head_camera=head_camera, head_camera_fps=args.head_camera_fps,
+                       sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s)
     finally:
+        if sensing is not None:
+            if args.headless is None:
+                sensing.save(quiet=True)    # final estimate, including sightings after the look
+            sensing.close()
         if head_camera is not None:
             head_camera.close()
         plant.close()
