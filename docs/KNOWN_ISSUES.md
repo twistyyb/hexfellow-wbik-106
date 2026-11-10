@@ -51,6 +51,7 @@ They're independent, and results from one don't carry over.
 ## Traps
 - **Quiet stops:** `measured_overspeed` sets a brake and hold with `diagnostics.fault = None` (`ik_core.py:3271`). A run can end far from its target with no fault. Check `status` and `stop_reason`. [ran]
 - **False lift overspeed in the whole-body scene:** its lift is underdamped (kp 1200 N/m, damping 45 N s/m), and fast motion stalls up to 870 mm from target. Raising lift damping to 270 N s/m removed the stalls. That is a test workaround, not a model of the real lift. `docs/VALIDATION.md` describes the same issue, fixed only in `SimulationPlant`. [ran]
+- **Sim base yaw limits:** `configs/scenes/apple_on_table.yaml` limits the plant base to ±180° yaw and 0.25 rad/s, while the whole-body IK assumes unbounded yaw at 0.5 rad/s. A full table lap stalled at −180° and faulted at the third corner. `scripts/mac_interactive_ik.py` now widens both for `--whole-body`. [ran]
 - **Wall-clock deadline:** `ControlDeadlineExceeded` depends on machine load, so it can fire on a busy laptop. Rerun before treating it as a solver failure. [ran]
 - **Misleading filenames:** `docs/validation/hardware_*` and `general_ik_hardware_*` used the sim backend, with `hardware_qualified: false`. [log]
 - **Target limits aren't speeds:** "2.0 m/s, 4.0 rad/s" are target limits. Measured figures depend on the path. [code]

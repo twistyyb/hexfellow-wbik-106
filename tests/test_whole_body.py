@@ -240,3 +240,24 @@ def test_base_keepout_needs_a_constraint(tmp_path):
             make_adapter().core.set_base_keepout(object())
     finally:
         plant.close()
+
+
+def test_base_follows_a_soft_reference_while_the_hands_hold_still(tmp_path):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        start = script.planar_pose(plant.data)
+        goal = start + [0., .15, np.radians(10.)]
+        for i in range(int(6. / dt)):
+            loop.adapter.set_base_reference(start + script._smooth(i * dt, 3.) * (goal - start))
+            loop.tick()
+        assert loop.faults == 0
+        base = script.planar_pose(plant.data)
+        assert np.linalg.norm(base[:2] - goal[:2]) < .02 and abs(base[2] - goal[2]) < np.radians(2.)
+        assert max(e[0] for e in loop.errors().values()) < 10.     # soft: it costs the hands a few mm
+        core = loop.adapter.core
+        loop.adapter.set_base_reference(None)
+        assert core.base_reference_task not in core.tasks
+    finally:
+        plant.close()

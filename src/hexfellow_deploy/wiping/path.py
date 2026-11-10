@@ -99,4 +99,30 @@ def wipe_lap(start, table_path=TABLE_CONFIG, pattern="zigzag", sides=4, band=(0.
         left = c + R @ (offset + lead * behind)
         return {"right": (p, right_rotation), "left": (left, R @ start["left"][1])}
 
+    def stroke_frame(t):
+        """The band center the strokes oscillate about and the side's rotation from the first side.
+
+        Returns dict(center, turn, lead, corner): lead is the lead-in fraction (1 after it); corner is
+        None on a side, else dict(fraction, table_corner, before=(center, turn), after=(center, turn))
+        with the smooth 0-1 progress through the corner and the stroke frames it joins.
+        """
+        _, c, turn, lead = state(t)
+        corner = None
+        rest = t - lead_in_s
+        if rest > 0:
+            for i, (kind, k, duration) in enumerate(segments):
+                if rest <= duration or i == len(segments) - 1:
+                    if kind == "corner":
+                        _, _, along, start_corner, usable = edges[k]
+                        corner = dict(
+                            fraction=float(smooth(min(rest, duration), duration)),
+                            table_corner=start_corner + along * (usable + 2 * end_margin),
+                            before=(on_side(k, side_s(k), False), edges[k][0]),
+                            after=(on_side(k + 1, 0., False), edges[k + 1][0]))
+                    break
+                rest -= duration
+        return dict(center=c, turn=turn, lead=lead, corner=corner)
+
+    pose.stroke_frame = stroke_frame
+    pose.inward0 = inward0[:2].copy()
     return pose, lead_in_s + sum(duration for *_, duration in segments)

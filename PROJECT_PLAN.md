@@ -131,10 +131,10 @@ These four run in parallel from the nominal table values.
 To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
 
 - [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
-- [ ] Recommended base trajectory around the table, followed as a soft reference
+- [x] Recommended base trajectory around the table, followed as a soft reference
 - [ ] Test in an interactive viewer: drag targets across the table, out of reach and around corners
 - [ ] Report the minimum base-to-table distance, a short video of a corner, and what breaks
-- [ ] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner
+- [x] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner. Cause: the sim scene capped base yaw at ±180° and 0.25 rad/s; `--whole-body` now matches the IK (±360°, 0.5 rad/s), and the full lap runs without a fault
 - [ ] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner
 
 **Week 1 task 2: wiping path** (Liam)

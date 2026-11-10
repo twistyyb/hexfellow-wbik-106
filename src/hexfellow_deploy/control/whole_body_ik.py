@@ -176,6 +176,10 @@ class WholeBodyPinkIK(UMIPinkIK):
         if not self.tracking_requested:
             self.core.request_stop()
 
+    def set_base_reference(self, xy_yaw, **costs):
+        """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None."""
+        self.core.set_base_reference(xy_yaw, **costs)
+
     def step(self, measured, odometry=None):
         """Returns (joint references, body-frame base velocity, diagnostics)."""
         validate_sensor_packet(measured)

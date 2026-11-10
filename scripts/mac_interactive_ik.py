@@ -97,11 +97,15 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
         return adapter_type(kinematics, adapter_config, base_keepout=keepout)
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
+    scene = yaml.safe_load(scene_path.read_text())
+    if whole_body:
+        # Match the IK's base: a full lap turns the base past 180 degrees, faster than the scene's 0.25 rad/s.
+        scene['robot']['base_bounds']['yaw_rad'] = [-2 * np.pi, 2 * np.pi]
+        scene['robot']['base_actuation']['angular_velocity_limit_rad_s'] = config.base.angular_velocity_limit
     if table:
         from hexfellow_deploy.wiping.table import table_entity
-        scene = yaml.safe_load(scene_path.read_text())
         scene['entities'].append(table_entity(output, table))
-        scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
+    scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
     plant = SimulationPlant(scene_path, output / 'plant', profile=profile, odometry=odometry,
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
     plant.acquire()
@@ -414,7 +418,7 @@ class BaseTrail:
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
 
 
-def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None):
+def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None, base_reference=None):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -489,6 +493,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                     viewer.perturb.active = 0   # only the red handles are draggable
                 if trajectory is not None and loop.fault is None:
                     loop.targets = trajectory(tick * loop.dt)
+                    if base_reference is not None:
+                        loop.adapter.set_base_reference(base_reference(tick * loop.dt))
             loop.tick()
             tick += 1
             if coverage is not None:
@@ -547,6 +553,8 @@ def main():
                         help='with --whole-body --table, the IK keeps the base this far beyond its footprint radius '
                              'from the table (default 0.05)')
     parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off, for comparison')
+    parser.add_argument('--no-base-reference', action='store_true',
+                        help='with --wipe, do not guide the base along the recommended base trajectory')
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -584,15 +592,20 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            trajectory = coverage = None
+            trajectory = coverage = reference = None
             if args.wipe:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
                 from hexfellow_deploy.wiping.path import wipe_lap
                 trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
                 print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
+                if not args.no_base_reference:
+                    from hexfellow_deploy.wiping.base_reference import base_reference
+                    keepout = loop.adapter.core._base_keepout
+                    reference = base_reference(trajectory, planar_pose(plant.data), keepout)
+                    print('Base follows the recommended base trajectory', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
-                       trajectory=trajectory, speed=args.speed, coverage=coverage)
+                       trajectory=trajectory, speed=args.speed, coverage=coverage, base_reference=reference)
     finally:
         plant.close()
 

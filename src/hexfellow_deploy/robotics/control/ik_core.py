@@ -1100,6 +1100,8 @@ class PinkIKCore:
         }
         self._base_keepout = None
         self.last_base_keepout_clearance: float | None = None
+        self._base_reference: np.ndarray | None = None
+        self.base_reference_task: FrameTask | None = None
         self.base_anchor_task: FrameTask | None = None
         if self.base_mode == "planar" and config.base_control_enabled:
             self.base_anchor_task = FrameTask(
@@ -2333,6 +2335,17 @@ class PinkIKCore:
             current_base = self.configuration.get_transform_frame_to_world(BASE_FRAME)
             if self._base_anchor_target is None:
                 self._base_anchor_target = current_base.copy()
+            if self._base_reference is not None:
+                # Recommended base pose: the anchor rests on it instead of where the base
+                # parked, so a parked (high-cost) base follows it and an active base may leave it.
+                q = self.configuration.q
+                root = pin.SE3(pin.exp3(np.array([0., 0., q[2]])), np.array([q[0], q[1], 0.]))
+                x, y, yaw = self._base_reference
+                self._base_anchor_target = (
+                    pin.SE3(pin.exp3(np.array([0., 0., yaw])), np.array([x, y, 0.]))
+                    * root.actInv(current_base))
+                if self.base_reference_task is not None:
+                    self.base_reference_task.set_target(self._base_anchor_target.copy())
             reference = self._base_anchor_target
             if allocator.mode in PREDICTIVE_SHARE_MODES:
                 # Preserve the v3 ergonomic escape path in addition to the
@@ -3015,6 +3028,40 @@ class PinkIKCore:
                 raise ValueError("A base keep-out must provide constraint(xy) -> (normal, bound)")
         self._base_keepout = keepout
         self.last_base_keepout_clearance = None
+
+    def set_base_reference(self, xy_yaw, *, position_cost=200.0, yaw_cost=50.0) -> None:
+        """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None.
+
+        Two soft terms use it. The base anchor rests on it, so a parked base (high
+        anchor cost) is held on the reference instead of where it stopped. A
+        separate reference task with these constant costs keeps pulling the base
+        toward it while the allocator has the base engaged, outweighing the arm
+        posture preferences but not hand tracking. Hard limits, including a base
+        keep-out, still apply.
+        """
+        if xy_yaw is None:
+            self._base_reference = None
+            if self.base_reference_task is not None:
+                self.tasks.remove(self.base_reference_task)
+                self.base_reference_task = None
+            return
+        if self.base_mode != "planar" or self.base_anchor_task is None:
+            raise ValueError("A base reference requires a controlled planar base")
+        value = np.asarray(xy_yaw, dtype=float)
+        if value.shape != (3,) or not np.all(np.isfinite(value)):
+            raise ValueError("Base reference must be a finite (x, y, yaw)")
+        if not (np.isfinite(position_cost) and np.isfinite(yaw_cost) and position_cost >= 0 and yaw_cost >= 0):
+            raise ValueError("Base reference costs must be finite and non-negative")
+        if self.base_reference_task is None:
+            self.base_reference_task = FrameTask(
+                BASE_FRAME, position_cost=[position_cost, position_cost, 0.0],
+                orientation_cost=[0.0, 0.0, yaw_cost], lm_damping=self.config.frame_lm_damping,
+                gain=self.config.base_anchor_gain)
+            self.base_reference_task.set_target(self.configuration.get_transform_frame_to_world(BASE_FRAME))
+            self.tasks.append(self.base_reference_task)
+        else:
+            self.base_reference_task.cost = np.array([position_cost, position_cost, 0.0, 0.0, 0.0, yaw_cost])
+        self._base_reference = value.copy()
 
     def _base_keepout_limit(self, measured_q, measured_velocity, reaction_s):
         rows, clearances = [], []
