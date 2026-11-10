@@ -69,7 +69,10 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 
 # --------------------------------------------------------------------------- setup
-def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None):
+def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
+          keepout_margin=None):
+    """keepout_margin: with whole_body and a table, the IK keeps the base outside the table inflated by
+    the base footprint radius plus this margin (m); None turns the keep-out off."""
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -86,8 +89,12 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     kinematics = Kinematics(URDF, load_assembly(ASSEMBLY))
     adapter_type = WholeBodyPinkIK if whole_body else UMIPinkIK
 
+    keepout = None   # set below once the plant exists; read when the adapter is made
+
     def make_adapter():
-        return adapter_type(kinematics, adapter_config)
+        if keepout is None:
+            return adapter_type(kinematics, adapter_config)
+        return adapter_type(kinematics, adapter_config, base_keepout=keepout)
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
     if table:
@@ -99,6 +106,14 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
     plant.acquire()
     mujoco.mj_forward(plant.model, plant.data)
+    if whole_body and table and keepout_margin is not None:
+        from hexfellow_deploy.wiping.footprint import base_footprint_radius
+        from hexfellow_deploy.wiping.keepout import TableKeepOut
+        # Robot geometry and the nominal table description; no simulator pose truth.
+        surface = yaml.safe_load(Path(table).read_text())['table']['surface_height_m']
+        radius = base_footprint_radius(plant.model, plant.data, surface, planar_pose(plant.data)[:2])
+        keepout = TableKeepOut.from_config(radius, keepout_margin, path=table)
+        print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
     return make_adapter, plant, dt
 
 
@@ -528,6 +543,10 @@ def main():
     parser.add_argument('--sides', type=int, default=4, choices=range(1, 5), help='table sides to wipe with --wipe')
     parser.add_argument('--wipe', nargs='?', const='zigzag', choices=['zigzag', 'circles'],
                         help='right hand wipes a lap of the table in this pattern (needs --whole-body --table)')
+    parser.add_argument('--keepout-margin', type=float, default=.05, metavar='M',
+                        help='with --whole-body --table, the IK keeps the base this far beyond its footprint radius '
+                             'from the table (default 0.05)')
+    parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off, for comparison')
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -555,7 +574,8 @@ def main():
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
-    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table)
+    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table,
+                                    keepout_margin=None if args.no_keepout else args.keepout_margin)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
     try:

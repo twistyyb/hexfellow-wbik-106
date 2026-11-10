@@ -38,12 +38,16 @@ def main():
     parser.add_argument('--spacing', type=float, default=0.09, help='stroke spacing along the edge, m')
     parser.add_argument('--table', type=Path, default=TABLE_CONFIG)
     parser.add_argument('--settle', type=float, default=2.0, help='hold at the end before the final error, s')
+    parser.add_argument('--keepout-margin', type=float, default=.05, metavar='M',
+                        help='IK keeps the base this far beyond its footprint radius from the table')
+    parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off (baseline)')
     parser.add_argument('--output', type=Path, default=None)
     args = parser.parse_args()
     table = yaml.safe_load(args.table.read_text())['table']
 
     make_adapter, plant, dt = mik.build(Path(tempfile.mkdtemp()), mik.WHOLE_BODY_PROFILE, 'nominal', True,
-                                        OdometrySettings(), args.table)
+                                        OdometrySettings(), args.table,
+                                        keepout_margin=None if args.no_keepout else args.keepout_margin)
     loop = mik.Loop(make_adapter, plant, dt, whole_body=True)
     pose, duration = wipe_lap(dict(loop.targets), args.table, args.pattern, sides=args.sides,
                               stroke_spacing_m=args.spacing)
@@ -84,7 +88,8 @@ def main():
         right_peak_error_mm=round(peak_mm, 1), right_peak_error_deg=round(peak_deg, 2),
         right_final_error_mm=round(final_mm, 2), right_final_error_deg=round(final_deg, 2),
         base_path_m=round(path_m, 2), base_peak_speed_m_s=round(peak_speed, 2),
-        min_base_table_clearance_m=round(min_clearance, 3), base_radius_m=round(radius, 3))
+        min_base_table_clearance_m=round(min_clearance, 3), base_radius_m=round(radius, 3),
+        keepout_margin_m=None if args.no_keepout else args.keepout_margin)
     for key, value in result.items():
         print(f'{key:30} {value}')
     output = args.output or ROOT / 'runs' / f'wipe_run_{args.pattern}_{args.sides}_{datetime.now():%Y%m%d_%H%M%S}.json'

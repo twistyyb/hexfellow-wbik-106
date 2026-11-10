@@ -81,8 +81,8 @@ from .mit import (
 )
 from .command_limits import (
     DirectionalVelocityLimit, JointBoundaryGovernor, JointReferenceLimit,
-    MeasuredCollisionLimit, jerk_reaction_stopping_distance, joint_boundary_damper,
-    stopping_distance,
+    MeasuredCollisionLimit, delayed_stoppable_speed, jerk_reaction_stopping_distance,
+    joint_boundary_damper, stopping_distance,
 )
 from .qp_diagnostics import QPFailureSnapshot
 
@@ -1098,6 +1098,8 @@ class PinkIKCore:
             )
             for side, frame in TCP_FRAMES.items()
         }
+        self._base_keepout = None
+        self.last_base_keepout_clearance: float | None = None
         self.base_anchor_task: FrameTask | None = None
         if self.base_mode == "planar" and config.base_control_enabled:
             self.base_anchor_task = FrameTask(
@@ -2996,6 +2998,45 @@ class PinkIKCore:
         # physical velocity feedback above remains active.
         return feedforward
 
+    def set_base_keepout(self, keepout) -> None:
+        """Hard keep-out for the planar base origin, or None to remove it.
+
+        ``keepout`` gives ``constraint(xy) -> (n, b)``: the half-plane
+        ``n @ p >= b`` on base x, y in the odometry frame, linearized at ``xy``
+        and never admitting a violation (``hexfellow_deploy.wiping.keepout``).
+        Each step bounds the closing speed toward it by the base's stoppable
+        speed for the remaining clearance, at both the measured base pose and
+        the integration origin.
+        """
+        if keepout is not None:
+            if self.base_mode != "planar" or not self.config.base_control_enabled:
+                raise ValueError("A base keep-out requires a controlled planar base")
+            if not callable(getattr(keepout, "constraint", None)):
+                raise ValueError("A base keep-out must provide constraint(xy) -> (normal, bound)")
+        self._base_keepout = keepout
+        self.last_base_keepout_clearance = None
+
+    def _base_keepout_limit(self, measured_q, measured_velocity, reaction_s):
+        rows, clearances = [], []
+        for q in (measured_q, self.configuration.q):
+            normal, bound = self._base_keepout.constraint(np.asarray(q[:2], dtype=float))
+            normal = np.asarray(normal, dtype=float)
+            if normal.shape != (2,) or not np.isclose(np.linalg.norm(normal), 1.0) or not np.isfinite(bound):
+                raise ValueError("Base keep-out returned an invalid constraint")
+            row = np.zeros(self.model.nv)
+            row[:2] = normal  # base x, y are odometry-frame prismatic coordinates
+            rows.append(row)
+            clearances.append(float(normal @ q[:2] - bound))
+        clearance = np.asarray(clearances)
+        self.last_base_keepout_clearance = float(clearance.min())
+        base = self.config.base
+        speed = delayed_stoppable_speed(
+            np.maximum(clearance, 0.0), base.linear_velocity_limit, base.linear_acceleration_limit,
+            base.linear_jerk_limit, max(reaction_s, 1e-6))
+        return DirectionalVelocityLimit(
+            np.asarray(rows), clearance, measured_velocity, reaction_s,
+            labels=("base_keepout:measured", "base_keepout:reference"), maximum_closing_speed=speed)
+
     def step(
         self,
         measured_q: np.ndarray,
@@ -3500,6 +3541,14 @@ class PinkIKCore:
                     resolved_measured_velocity if resolved_measured_velocity is not None else self._last_velocity,
                     self._last_velocity, self._last_acceleration, reaction_s,
                     self._feedback_position_uncertainty, dt,
+                ))
+            if self._base_keepout is not None:
+                # Hard planar keep-out (e.g. around a table). Kept in the hard
+                # problem so braking retries cannot drive the base inside it.
+                measured_collision_limits.append(self._base_keepout_limit(
+                    raw_measured_q,
+                    resolved_measured_velocity if resolved_measured_velocity is not None else self._last_velocity,
+                    reaction_s,
                 ))
             if isinstance(self.lift_damping_task, TrackingDampingTask):
                 # A position servo can still be travelling after the reference

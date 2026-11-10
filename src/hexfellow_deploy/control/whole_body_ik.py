@@ -57,7 +57,7 @@ class WholeBodyPinkIK(UMIPinkIK):
     """Reuses UMIPinkIK's target handling (track, hold, timing checks); replaces its state model."""
 
     def __init__(self, kinematics, config_path=DEFAULT_CONFIG, *, runtime_effort_limits_nm=None,
-                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1):
+                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1, base_keepout=None):
         try:
             import _hexfellow_collision_kernel as native
         except ImportError as error:
@@ -90,6 +90,7 @@ class WholeBodyPinkIK(UMIPinkIK):
                               runtime_velocity_bounds=bounds,
                               runtime_effort_limits_nm=runtime_effort_limits_nm,
                               measured_pose_tracking=settings["measured_pose_tracking"])
+        self.core.set_base_keepout(base_keepout)
         model = self.core.model
         if model.nq != len(JOINTS) + 3 or model.nv != len(JOINTS) + 3:
             raise RuntimeError("Whole-body model must have three base and fifteen encoder coordinates")
@@ -129,6 +130,9 @@ class WholeBodyPinkIK(UMIPinkIK):
             "maximum_odometry_age_s": self.maximum_odometry_age_s,
             "policy_T_umi_tcp": {side: pose.homogeneous.tolist() for side, pose in self.policy_T_umi.items()},
             "self_collision_enabled": config.self_collision_enabled,
+            "base_keepout": None if base_keepout is None else dict(
+                polygon_odometry_xy=np.asarray(base_keepout.polygon()).tolist(),
+                footprint_radius_m=base_keepout.radius_m, margin_m=base_keepout.margin_m),
         }
 
     def vector(self, values, base):
