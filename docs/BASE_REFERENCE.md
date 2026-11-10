@@ -1,0 +1,149 @@
+# Base keep-out and recommended base trajectory
+
+Week 1 task 1 (Eva), in sim only. Commits `c437178`, `adb81db` and `0b2c1a0` on `eva/collision-check`. Nothing here has run on the robot.
+
+Labels follow `docs/KNOWN_ISSUES.md`: [ran] executed and observed, [code] read in code, not run.
+
+## Summary
+- **The table is a hard limit.** The whole-body IK keeps the base outside the table. The table is inflated by a 0.399 m circle covering the base footprint, plus a 0.05 m margin.
+- **A recommended base trajectory guides the base around the table.** It is a soft reference, and the hand tasks still take priority.
+- **Full lap results.** The base travels 13.6 m instead of 32.3 m, and coverage stays at 99.6%. There are no faults, and the base circle never comes closer than 53 mm to the table. [ran]
+- **The third-corner fault came from the simulator.** Base yaw was capped at ±180° and 0.25 rad/s; the IK assumes unbounded yaw at 0.5 rad/s. With `--whole-body` the sim now matches the IK. [ran]
+
+## What is implemented
+
+### Keep-out geometry: `src/hexfellow_deploy/wiping/keepout.py`, `footprint.py`
+- **The table model.** `TableKeepOut` is the table rectangle inflated by `radius + margin`, which gives a rectangle with rounded corners.
+  - `clearance(xy)` is the signed distance from the base origin to that shape.
+  - `constraint(xy)` returns `(n, b)` with `n @ xy - b == clearance(xy)`. This is the half-plane the IK uses each tick.
+- **The footprint radius.** `base_footprint_radius()` measures the radius from the robot's base geometry below table height: 0.399 m, set by the back corners of the 0.635 × 0.46 m base. The front edge is only 0.309 m from the origin.
+- **The table description.** It comes from `configs/scenes/wipe_table.yaml`, never from simulator truth.
+
+### Hard keep-out in the IK: `robotics/control/ik_core.py`
+- **Turning it on.** `PinkIKCore.set_base_keepout(keepout)`, reached through `WholeBodyPinkIK(..., base_keepout=...)`.
+- **What it adds each tick.** Two directional velocity rows, one at the measured base pose and one at the IK's own reference pose. They limit how fast the base can close on the keep-out line to a speed it can still stop from, given base acceleration and jerk limits and the reaction time.
+- **Why the rows hold.** They join the measured-collision limits, so braking retries keep them.
+- **The approximation.** The rows are a straight-line approximation of the rounded rectangle. They are exact at the current point and on the safe side elsewhere.
+- **Reporting.** `core.last_base_keepout_clearance` and `adapter.report["base_keepout"]` report the result.
+
+### Recommended base trajectory: `src/hexfellow_deploy/wiping/base_reference.py`
+`base_reference(pose, start_xy_yaw, keepout, settings)` returns `reference(t) -> [x, y, yaw]` in the odometry frame for a `wipe_lap` path.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `behind_m` | 0.62 | Base origin distance out from the stroke centre, away from the table |
+| `ahead_m` | 0.25 | Distance along the direction of travel |
+| `yaw_offset_rad` | 26° | Heading offset from facing the side squarely (what the IK chose by itself) |
+| `min_clearance_m` | 0.03 | The reference is pushed out to at least this far beyond the keep-out line |
+
+- **Sides.** The pose is fixed in the frame of the current stroke centre (the middle of the band the hand zigzags across). It doesn't follow the individual strokes.
+- **Corners.** The pose swings around the table corner, interpolating angle and radius between the poses before and after. It turns the same way as the hand and never cuts across.
+- **Lead-in.** The pose blends from the start pose with the same timing as the hands.
+- **The keep-out clamp is what sets the distance on the sides.** At 0.62 m behind, the base origin would be 0.465 m from the table edge. That is inside the 0.449 + 0.03 m clamp, so the reference sits 0.479 m from the edge, which is 0.634 m from the stroke centre. [ran]
+- **Wipe path addition.** `wipe_lap` gained `pose.stroke_frame(t)` (stroke centre, turn, lead-in fraction and corner details) and `pose.inward0`.
+
+### How the IK follows it
+- **The interface.** `WholeBodyPinkIK.set_base_reference(xy_yaw, position_cost=200, yaw_cost=50)`, called every tick. `None` turns it off.
+- **Two mechanisms:**
+  - A separate `FrameTask` on the base pulls it toward the reference whenever the allocator has the base engaged.
+  - The allocator's base anchor target is moved to the reference, so a parked base also settles there.
+- **What stays in charge.** Hard limits, the keep-out included, still apply.
+
+### Simulator fix: `scripts/mac_interactive_ik.py`
+With `--whole-body`, the scene's base yaw range is widened to ±360°, and its yaw speed is raised from 0.25 rad/s to the IK's limit (0.5 rad/s). The shared scene YAML and the fixed-base benchmark are unchanged.
+
+### Tools and options
+```bash
+.venv/bin/python scripts/wipe_run.py --sides 4                       # full lap, keep-out and reference on
+.venv/bin/python scripts/wipe_run.py --sides 4 --no-base-reference   # IK alone
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3
+```
+- **`wipe_run.py` options:**
+  - Reference: `--behind`, `--ahead`, `--reference-cost`, `--reference-yaw-cost`, `--no-base-reference`
+  - Keep-out: `--keepout-margin`, `--no-keepout`
+- **The viewer** takes `--no-base-reference`, `--keepout-margin` and `--no-keepout`.
+- **`wipe_run.py` output:**
+  - Coverage, hand error peak, RMS and final, base path length, minimum clearance
+  - Reference deviation, mean and max, and the share of time on the reference (within 5 cm)
+
+### Tests
+- **`tests/test_keepout.py`:** geometry, plus the footprint radius on a MuJoCo box.
+- **`tests/test_base_reference.py`:** start pose, speeds, offsets on a side, keep-out clearance all the way round, hand within reach, the corner swing and input checks.
+- **`tests/test_whole_body.py`:**
+  - the IK stops the base short of the table, and without the keep-out the base drives into it
+  - the base follows a soft reference while the hands hold still
+
+## Results (full zigzag lap, 4 sides, 193 s, keep-out on) [ran]
+| | IK alone | With reference |
+|---|---|---|
+| Faults | none | none |
+| Coverage | 99.9% | 99.6% |
+| Hand error peak / RMS | 33 / 15.4 mm | 30 / 17.3 mm |
+| Final hand error | 0.14 mm | 0.16 mm |
+| Base path | 32.3 m | 13.6 m |
+| Closest base circle to table | 51 mm | 53 mm |
+| Base distance from table while wiping | 50-280 mm | 50-140 mm |
+| Reference deviation, mean / max | | 24 / 60 mm, 11° yaw |
+
+Before the sim yaw fix, the IK-alone lap faulted at about 175 s, at the third corner.
+
+## Still to tune: following the trajectory
+1. **The reference weight.** Position cost 200 and yaw cost 50 are the defaults. On one long side, before the yaw fix: [ran]
+
+   | Position cost | Coverage | Base path |
+   |---|---|---|
+   | none | 65.3% | 12.47 m |
+   | 100 | 64.2% | 7.40 m |
+   | 200 | 63.2% | 4.96 m |
+   | 400 or more | QP faults | |
+
+   Re-sweep with the yaw fix in place. A cost that varies with time could help, for example lower in corners and higher on the sides.
+2. **The base still sways with each stroke.** On the sides it moves about 5-10 cm in and out with each stroke. The allocator engages the base whenever the hand moves enough (`base_enter_distance` 0.07 m, plus posture and manipulability triggers), and then the arm's posture preferences pull against the reference. Options:
+   - raise `base_enter_distance` while wiping
+   - give the arm more posture freedom (Bryan's week 1 items: hold the free arm in joint space, free the pad's roll)
+   - raise the cost only along the table normal, not along the side
+3. **Hand error trade-off.** RMS error is about 2 mm worse with the reference. With the hands held still and the base pulled 15 cm aside, the hands drift up to 8 mm. Check that height error stays within what a compressible pad tolerates once the pad is chosen.
+4. **Lead-in speed.** The first 4 s ask for up to 0.44 m/s, over the IK's 0.4 m/s limit, because the base moves about 0.85 m to its first pose. The IK's speed limit absorbs it. A longer lead-in in `wipe_lap` would remove it.
+5. **Yaw offset.** 26° is what the IK chose by itself. It hasn't been swept. A smaller offset brings the shoulder closer to the table; a larger one may help the wrist roll.
+6. **Corners.** The 10 s corner time and the radius blend haven't been tuned. Check the reference against the keep-out on the short-side corners on the real table size.
+7. **Odometry.** The reference and the table are in the odometry frame, so drift moves both relative to the real table. It hasn't been tested with `OdometrySettings` noise, delay or scale error. Re-anchoring to markers is a later task.
+8. **Margins on hardware.** The 0.05 m margin and 0.03 m reference clearance are sim choices. Set them from the measured base deceleration and odometry error on the gantry.
+
+## Getting more reach on the table
+On the long sides the keep-out sets how close the base can come, so most reach gains come from moving the keep-out line in. Reach measured with the base held still, the pad tilted 30° and the lift locked: [ran]
+
+| Base origin out from the stroke centre | Hand at the far band end (0.28 m in) |
+|---|---|
+| 0.62 m | reached, under 1 mm error |
+| 0.634 m (today's reference on the sides) | between the rows above and below; not measured directly |
+| 0.66 m | 17 mm short |
+| 0.70 m (where the IK sits by itself on average) | 72 mm short |
+
+### Option 2: keep-out from the real base rectangle, not a circle
+- **Today, Option 1.** A 0.399 m circle covers the base at every heading. It is simple and safe, but facing the table the front edge is only 0.309 m from the origin. That wastes 90 mm on every side the base faces squarely.
+- **Option 2.** The keep-out distance depends on heading: 0.309 m facing the table, more when turned and the front corner swings toward it, and 0.230 m side-on. The base would always stop exactly the margin from the table.
+- **How to build it:**
+  - Distance needed toward the table along normal `n` = `h(n, yaw) = max over the four footprint corners c of n · R(yaw) c`.
+  - The keep-out becomes `n · xy - b(yaw) >= h(n, yaw) + margin`, which depends on x, y and yaw.
+  - Linearize it each tick the same way as now, but the row gains a yaw term: `dh/dyaw`, taken from the corner that sets the max.
+  - Changes go in `TableKeepOut` (pass the footprint corners, return the yaw term from `constraint`) and in `_base_keepout_limit` in `ik_core.py`, which sets `row[2]`, and the closing speed must use angular as well as linear limits.
+  - Near the table corners, check the case where two footprint corners tie.
+- **The gain.** When the base faces a side squarely, the keep-out line and the reference could move up to 90 mm closer. Today the base sits at a 26° yaw offset, where the front corner sticks out further, so the real gain is smaller. The corner extent at 26° and the resulting reach haven't been computed or run.
+- **The cost.**
+  - The limit becomes nonlinear in yaw, so there is more to test.
+  - The base could still rotate its corner into the table between ticks if yaw speed isn't also limited near the line.
+  - Arm-to-table contact still isn't modeled.
+
+### Other levers, roughly cheapest first
+| Lever | Where | Effect | Caveat |
+|---|---|---|---|
+| Lower `min_clearance_m` (0.03 → 0) | `BaseReferenceSettings` | Reference up to 30 mm closer on the sides | Base sits right on the hard line; more braking activity |
+| Lower the keep-out margin (0.05 → 0.03) | `--keepout-margin` | 20 mm closer | Margin must cover odometry error and stopping distance on hardware |
+| Measure the real footprint | `base_footprint_radius` on the real robot | The radius may shrink if the sim's bounding boxes are conservative | Needs a tape measure on the robot |
+| Smaller `yaw_offset_rad` | `BaseReferenceSettings` | Shoulder nearer the edge; with Option 2, less corner sticking out | May cost wrist roll range |
+| More pad tilt (30° → 45°) | `wipe_lap(tilt_deg=...)` | The hand reaches further in from the same base pose | Pad contact angle; plan says 30-45° |
+| Widen the band (`band=(0.03, 0.28)`) | `wipe_lap` | More area per pass, once the base can come closer | Re-check reach statically (the method in the module docstring) |
+| A second inner pass | `wipe_lap` | Covers more of a wide table's middle | Longer run |
+| Unlock or lower the lift | Profile | Different reach envelope | Plan keeps the lift locked |
+
+After changing any of these, re-run the static reach check and a full lap, and keep `test_stays_close_enough_for_the_hand_to_reach_the_band` in line with the new numbers.
