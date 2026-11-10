@@ -25,18 +25,10 @@ mik = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mik)
 from hexfellow_deploy.sim.odometry import OdometrySettings  # noqa: E402
 from hexfellow_deploy.wiping.coverage import Coverage  # noqa: E402
-from hexfellow_deploy.wiping.footprint import base_front_x  # noqa: E402
+from hexfellow_deploy.wiping.footprint import base_footprint_radius  # noqa: E402
+from hexfellow_deploy.wiping.keepout import TableKeepOut  # noqa: E402
 from hexfellow_deploy.wiping.path import wipe_lap  # noqa: E402
 from hexfellow_deploy.wiping.table import TABLE_CONFIG  # noqa: E402
-
-
-def table_clearance(base_xy, table, radius):
-    x0, y0, yaw = table['pose_odometry_xyyaw']
-    half = np.asarray(table['size_m']) / 2
-    c, s = np.cos(yaw), np.sin(yaw)
-    local = np.array([[c, s], [-s, c]]) @ (np.asarray(base_xy) - [x0, y0])
-    outside = np.maximum(np.abs(local) - half, 0.)
-    return float(np.linalg.norm(outside)) - radius
 
 
 def main():
@@ -57,7 +49,9 @@ def main():
                               stroke_spacing_m=args.spacing)
     lead_in_s = 4.0
     coverage = Coverage(args.table)
-    radius = base_front_x(plant.model, plant.data, table['surface_height_m'])
+    radius = base_footprint_radius(plant.model, plant.data, table['surface_height_m'],
+                                   mik.planar_pose(plant.data)[:2])
+    keepout = TableKeepOut.from_table(table, radius)
     peak_mm = peak_deg = 0.
     path_m, peak_speed, min_clearance = 0., 0., np.inf
     previous = mik.planar_pose(plant.data)
@@ -78,7 +72,7 @@ def main():
         step = np.linalg.norm(base[:2] - previous[:2])
         path_m += step
         peak_speed = max(peak_speed, step / dt)
-        min_clearance = min(min_clearance, table_clearance(base[:2], table, radius))
+        min_clearance = min(min_clearance, keepout.clearance(base[:2]))
         previous = base
     final_mm, final_deg = loop.errors()['right']
     plant.close()
