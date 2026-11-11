@@ -38,8 +38,10 @@ def wrap(angle):
 
 def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None):
     """Runs one trajectory to the end (or the first fault). Returns (result dict, trace dict)."""
+    options = mik.trajectory_options(source, **(overrides or {}))[1]
     make_adapter, plant, dt = mik.build(Path(tempfile.mkdtemp()), mik.WHOLE_BODY_PROFILE, 'nominal', True,
-                                        odometry, table, keepout_margin=None if table is None else keepout_margin)
+                                        odometry, table, keepout_margin=None if table is None else keepout_margin,
+                                        arm_velocity_limit=options.arm_speed_cap_rad_s)
     loop = mik.Loop(make_adapter, plant, dt, whole_body=True)
     playback = mik.load_playback(loop, source, table, **(overrides or {}))
     keepout = loop.adapter.core._base_keepout
@@ -106,8 +108,35 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         left_arm_joint_swing_deg=round(float(np.degrees(np.ptp(trace['left_joints'], axis=0).max())), 1)
         if len(trace['left_joints']) else None,
         min_base_table_clearance_m=stat(trace['clearance'][~np.isnan(trace['clearance'])], np.min),
+        **base_reference_metrics(trace, playback, dt),
         coverage_pct=round(100 * coverage.fraction, 1) if coverage is not None else None)
     return result, trace
+
+
+def base_reference_metrics(trace, playback, dt):
+    """Ripple: RMS of the base's planar velocity minus the reference's, over the run (after any wipe
+    lead-in). Lead-in: peak base speed while a wiping lap's lead-in runs."""
+    out = dict(base_ripple_rms_m_s=None, base_reference_deviation_max_m=None, base_peak_speed_lead_in_m_s=None)
+    t, base, reference = trace['t'], trace['base'], trace['reference']
+    if len(t) < 3:
+        return out
+    speed = np.r_[0., np.linalg.norm(np.diff(base[:, :2], axis=0), axis=1) / dt]
+    stroke_frame = getattr(playback.trajectory, 'stroke_frame', None)
+    in_lead = (np.array([stroke_frame(min(x, playback.trajectory.duration))['lead'] < 1. for x in t])
+               if callable(stroke_frame) else np.zeros(len(t), bool))
+    if in_lead.any():
+        out['base_peak_speed_lead_in_m_s'] = round(float(speed[in_lead].max()), 3)
+    if np.all(np.isnan(reference)):
+        return out
+    after = ~in_lead & (t < playback.trajectory.duration)
+    velocity = np.diff(base[:, :2], axis=0) / dt
+    reference_velocity = np.diff(reference[:, :2], axis=0) / dt
+    ripple = np.linalg.norm(velocity - reference_velocity, axis=1)[after[1:]]
+    deviation = np.linalg.norm(base[:, :2] - reference[:, :2], axis=1)[after]
+    if len(ripple):
+        out['base_ripple_rms_m_s'] = round(float(np.sqrt(np.mean(ripple ** 2))), 4)
+        out['base_reference_deviation_max_m'] = round(float(deviation.max()), 3)
+    return out
 
 
 def plot(trace, result, path, table=None):

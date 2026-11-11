@@ -1,13 +1,17 @@
 # Liam's wiping lap (wiping/path.py) as a trajectory, around the table in configs/scenes/wipe_table.yaml.
 # Needs --table. Arguments under wipe_lap: are passed to wipe_lap() (pattern, sides, stroke_spacing_m,
-# stroke_period_s, band, tilt_deg, ...).
+# stroke_period_s, band, tilt_deg, lead_in_s, ...).
+#
+# Tuned in simulation (docs/TRAJECTORIES.md). 6 s strokes keep the right elbow under the 1.2 rad/s arm
+# cap, so the base no longer has to help on every stroke; the 10 s lead-in brings the base to its first
+# pose at 0.17 m/s instead of 0.36. Full lap: no faults, 98.5% coverage, base ripple 0.035 -> 0.003 m/s,
+# right hand 1.8 mm RMS. It takes about 6 minutes; 3 s strokes halve that with more base motion.
 name: wipe_lap
 source: wipe_lap
-wipe_lap: {pattern: zigzag, sides: 4}
-# Tuned in simulation (docs/TRAJECTORIES.md): full lap, no faults, 98.5% coverage, base turning
-# 1096 -> 304 degrees and yaw reversals 118 -> 1 against the plain defaults; left arm swing 50 -> 5 degrees.
+wipe_lap: {pattern: zigzag, sides: 4, stroke_period_s: 6.0, lead_in_s: 10.0}
 options:
+  base_reference_cost: 1000
   base_reference_yaw_cost: 500
-  base_damping_linear: 200
+  base_damping_linear: 1000
   base_damping_yaw: 500
   idle_arm: hold_in_base

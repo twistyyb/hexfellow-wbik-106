@@ -20,7 +20,8 @@ The viewer plays it live; a headless runner saves metrics and a plot.
 .venv/bin/python scripts/run_trajectory.py --wipe zigzag --sides 1 --table --free-pad-roll
 ```
 
-`--wipe PATTERN` (viewer and runner) is the same as a `source: wipe_lap` file with default options.
+`--wipe PATTERN` (viewer and runner) is the same as a `source: wipe_lap` file with default options and a
+10 s lead-in; `configs/trajectories/wipe_lap.yaml` is the tuned version (slower strokes, stiffer base).
 In the viewer, the orange line is the right hand's target path for the next 6 s and the blue line is
 where the right pad actually went. The on-screen text shows trajectory time and the active options.
 
@@ -76,6 +77,7 @@ Set them under `options:` in the file, or override on the command line. Defaults
 | `idle_arm` (`--idle-arm`) | `trajectory` | `hold_in_base`: the left hand stays where it is relative to the base, so its joints stay still |
 | `free_pad_roll` (`--[no-]free-pad-roll`) | off | Lowers the cost on the right pad's rotation about its own axis to `pad_roll_cost` (`PinkIKCore.set_free_tool_roll`) |
 | `pad_roll_cost` (`--pad-roll-cost`) | 0.5 | With `free_pad_roll`; the normal orientation cost is 2.1 |
+| `arm_speed_cap_rad_s` (`--arm-speed-cap`) | adapter's 1.2 | Arm joint speed cap for this trajectory only (the controller is built with it); narrows, never widens, the profile limits |
 | `delay_compensation` (`--[no-]delay-compensation`) | off | Predicts the base pose over the odometry delay from commanded base velocity (`control/base_estimate.py`) |
 | `assumed_odometry_delay_s` (`--assumed-delay`) | none | With delay compensation, use this delay instead of the reports' timestamps (for hardware) |
 
@@ -136,10 +138,68 @@ faulted at the first corner.
 In simulation the estimator uses the reports' exact timestamps. On the robot, measure the delay and set
 `assumed_odometry_delay_s` if the timestamps aren't reliable.
 
+## Base ripple while wiping: is base motion needed?
+
+With 3 s strokes the base moved in and out with every stroke (velocity ripple 0.035 m/s RMS against
+its reference, up to 3 cm off it). Making the base stiffer (reference cost 1000-10000, or damping
+1000-3000) faulted in 6 of 7 runs: a right wrist joint ran out of speed, acceleration or torque headroom.
+
+**Kinematic check with the base pinned** to Eva's recommended trajectory (first long side, right arm
+solved alone by damped least squares; rerun with `scripts/pinned_base_study.py`):
+
+| Base pinned at / strokes | Reachable | Fastest joint needed | Closest joint limit |
+|---|---|---|---|
+| 0.62 m out (default), 3 s strokes, 30° tilt | 100% | elbow j4 1.63 rad/s, over the 1.2 cap | wrist roll j7 at its limit |
+| 0.55 m out, 3 s | 100% | j4 1.63 rad/s | j7 1° |
+| 0.70 m out, 3 s | 46% (misses up to 37 cm) | — | several at limits |
+| 0.62 m out, 6 s strokes | 100% | j4 0.82 rad/s, under the cap | j7 at its limit |
+| 0.62 m out, 3 s, 45° tilt | 99.6% | j3 3.3 rad/s | j7 at its limit |
+
+So base motion on every stroke is **not needed for reach**. It is forced by:
+1. **Arm speed:** 3 s strokes need the elbow at 1.63 rad/s; the adapter caps arm joints at 1.2 rad/s
+   (chosen to keep hand dragging fault-free), so the solver borrows base motion for the rest.
+2. **Wrist headroom:** the right wrist joints (j5-j7, ±0.79-0.87 rad, 6.8 Nm) carry the stroke's rotation
+   and run out of acceleration and torque headroom first when the base is held stiff.
+
+In the kinematic study the wrist roll (j7) sat at its limit, but freeing the pad roll changed nothing in
+the closed-loop runs (ripple 0.035 either way), so it is not the binding constraint there.
+
+Other constraints on the base: the keep-out (base origin at least 0.449 m from the table edge; the
+reference stays 3 cm outside that), reach (at 0.70 m out the band's far edge is out of reach), base speed
+0.4 m/s and 0.5 rad/s, and the reference itself (soft).
+
+**Fixes, one side** (zigzag, stiffer base = reference cost 1000 and damping 1000/500):
+
+| Setup | Ripple (m/s RMS) | Peak / RMS hand error | Base path | Time | Faults |
+|---|---|---|---|---|---|
+| 3 s strokes, previous tuned options | 0.035 | 15.3 / 5.9 mm | 3.55 m | 69 s | 0 |
+| 3 s strokes, arm cap 1.8, stiffer base | 0.0035 | 6.5 / 2.9 mm | 2.67 m | 69 s | 0 |
+| 6 s strokes, previous tuned options | 0.0033 | 3.2 / 1.5 mm | 2.68 m | 133 s | 0 |
+| 6 s strokes, stiffer base | 0.0019 | 3.2 / 1.5 mm | 2.67 m | 133 s | 0 |
+| Free pad roll, 3 s strokes | 0.035 | 15.3 / 5.9 mm | 3.55 m | 69 s | 0 |
+
+**Full lap:**
+
+| Setup | Faults | Coverage | Ripple | Peak / RMS | Base path | Peak base speed | Time |
+|---|---|---|---|---|---|---|---|
+| Previous tuned (3 s strokes, 4 s lead-in) | none | 98.5% | 0.035 | 36 / 7.6 mm | 10.6 m | 0.36 m/s | 193 s |
+| **6 s strokes, stiffer base, 10 s lead-in (`wipe_lap.yaml`)** | none | 98.5% | 0.0034 | 12.4 / 1.8 mm | 8.1 m | 0.17 m/s | 357 s |
+| 3 s strokes, arm cap 1.8, stiffer base, 10 s lead-in | at 94 s, first short side (wrist j6) | — | — | — | — | — | — |
+| 3 s strokes, arm cap 1.8, previous tuned base, 10 s lead-in | at 94 s, first short side (wrist j7) | — | — | — | — | — | — |
+
+The slower lap is the default: ten times less ripple, four times less RMS hand error, and no faults, at
+nearly twice the time. Faster wiping with a raised arm cap works on a long side but runs out of wrist
+headroom on the short side.
+
+## Start of a wipe
+
+The lead-in moves the hand (and Eva's base reference, with the same timing) about 0.7 m to the first
+stroke. With `wipe_lap`'s 4 s it peaked at 0.36 m/s; 8 s gives 0.21 m/s, 12 s 0.14 m/s. `--wipe` and
+`wipe_lap.yaml` now use 10 s (0.17 m/s on the full lap). Set `lead_in_s` under `wipe_lap:` to change it.
+
 ## Known limits
 
-- The base still shifts slightly sideways with each wiping stroke (speed ripples 0.03-0.08 m/s on the
-  tuned lap); a higher reference position cost or a longer stroke period may reduce it.
-- At the start of a wipe the base moves to the reference's first pose at up to 0.36 m/s.
-- Peak hand error on the tuned lap is 36 mm, on the first short side and its corners (about 75-95 s into the lap).
+- Peak hand error on the default lap is 12.4 mm, partway round the first corner (about 145 s in).
+- The kinematic pinned-base check is offline and ignores torque; its joint speeds are for the reference
+  pose, not the closed loop.
 - The viewer's drawn paths were checked to run, not inspected in a screenshot.

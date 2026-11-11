@@ -183,3 +183,22 @@ def test_playback_tracks_a_drifting_circle_beyond_reach(tmp_path):
         assert worst < 20.
     finally:
         plant.close()
+
+
+def test_a_trajectory_can_raise_the_arm_speed_cap_for_its_own_controller(tmp_path):
+    script = _script()
+    from hexfellow_deploy.robot.joints import RIGHT
+    document, options = script.trajectory_options({"hands": {"right": "hold"}, "options": {"arm_speed_cap_rad_s": 1.8}})
+    assert options.arm_speed_cap_rad_s == 1.8
+    with pytest.raises(ValueError, match="arm_speed_cap"):
+        FollowOptions(arm_speed_cap_rad_s=0.)
+    for cap, expected in ((None, 1.2), (1.8, 1.8)):
+        (tmp_path / str(cap)).mkdir()
+        make_adapter, plant, dt = script.build(tmp_path / str(cap), script.WHOLE_BODY_PROFILE, "nominal",
+                                               whole_body=True, arm_velocity_limit=cap)
+        try:
+            model = make_adapter().core.model
+            limits = [model.velocityLimit[model.joints[model.getJointId(n)].idx_v] for n in RIGHT]
+            assert max(limits) == pytest.approx(expected)
+        finally:
+            plant.close()

@@ -70,7 +70,7 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 # --------------------------------------------------------------------------- setup
 def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
-          keepout_margin=None):
+          keepout_margin=None, arm_velocity_limit=None):
     """keepout_margin: with whole_body and a table, the IK keeps the base outside the table inflated by
     the base footprint radius plus this margin (m); None turns the keep-out off."""
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
@@ -85,6 +85,8 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     settings = dict(measured_pose_tracking=False, arm_velocity_limit_rad_s='profile', lift_velocity_limit_m_s=.025)
     if whole_body:   # the shipped whole-body adapter settings, including its arm speed cap
         settings = yaml.safe_load(WHOLE_BODY_CONFIG.read_text())
+    if arm_velocity_limit is not None:   # e.g. a trajectory's arm_speed_cap_rad_s
+        settings['arm_velocity_limit_rad_s'] = float(arm_velocity_limit)
     adapter_config.write_text(yaml.safe_dump(dict(settings, motion_profile=str(profile_path))))
     kinematics = Kinematics(URDF, load_assembly(ASSEMBLY))
     adapter_type = WholeBodyPinkIK if whole_body else UMIPinkIK
@@ -416,14 +418,21 @@ class TrajectoryPlayback:
         return [self.trajectory.sample(min(t, self.trajectory.duration))[side].position for t in times]
 
 
+def trajectory_options(source, **overrides):
+    """(document, FollowOptions) for a trajectory file or document, with command-line overrides. Read
+    before building the controller, since some options (the arm speed cap) shape it."""
+    from hexfellow_deploy.trajectory import FollowOptions
+    document = source if isinstance(source, dict) else yaml.safe_load(Path(source).read_text())
+    return document, FollowOptions.from_dict(document.get('options')).updated(**overrides)
+
+
 def load_playback(loop, source, table=None, **overrides):
     """source: a trajectory YAML path or an already parsed document. overrides: FollowOptions fields
     (None leaves the file's value). With base_reference on, wiping laps use Eva's recommended base
     trajectory and other trajectories one computed from the hand path."""
-    from hexfellow_deploy.trajectory import FollowOptions, trajectory_from_spec
-    document = source if isinstance(source, dict) else yaml.safe_load(Path(source).read_text())
+    from hexfellow_deploy.trajectory import trajectory_from_spec
+    document, options = trajectory_options(source, **overrides)
     trajectory = trajectory_from_spec(document, dict(loop.targets), table)
-    options = FollowOptions.from_dict(document.get('options')).updated(**overrides)
     reference = None
     keepout = loop.adapter.core._base_keepout
     if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
@@ -450,6 +459,8 @@ def add_option_arguments(parser):
                        help="left arm: follow the trajectory, or hold still relative to the base")
     group.add_argument('--base-damping', type=float, nargs=2, metavar=('LINEAR', 'YAW'), default=None,
                        help='damp base speed and yaw rate so it glides (0 0 = off)')
+    group.add_argument('--arm-speed-cap', type=float, default=None, metavar='RAD_S',
+                       help='arm joint speed cap for this trajectory (default 1.2 from the adapter config)')
     group.add_argument('--delay-compensation', action=argparse.BooleanOptionalAction, default=None,
                        help='predict the base pose over the odometry delay from commanded velocity')
     group.add_argument('--assumed-delay', type=float, default=None, metavar='S',
@@ -470,15 +481,18 @@ def option_overrides(args):
     return dict(feedforward=args.feedforward, free_pad_roll=args.free_pad_roll, pad_roll_cost=args.pad_roll_cost,
                 idle_arm=args.idle_arm,
                 base_damping_linear=damping[0], base_damping_yaw=damping[1],
+                arm_speed_cap_rad_s=args.arm_speed_cap,
                 delay_compensation=args.delay_compensation, assumed_odometry_delay_s=args.assumed_delay,
                 base_reference=args.base_reference, base_reference_cost=reference_costs[0],
                 base_reference_yaw_cost=reference_costs[1], base_reference_window_s=args.reference_window,
                 base_reference_lead_s=args.reference_lead)
 
 
-def wipe_document(pattern, sides):
+def wipe_document(pattern, sides, lead_in_s=10.):
+    """--wipe: the lap with a 10 s lead-in, so the base moves to its first pose at about 0.13 m/s
+    instead of 0.36 m/s with wipe_lap's own 4 s."""
     return {'name': f'wipe_{pattern}_{sides}', 'source': 'wipe_lap',
-            'wipe_lap': {'pattern': pattern, 'sides': sides}}
+            'wipe_lap': {'pattern': pattern, 'sides': sides, 'lead_in_s': lead_in_s}}
 
 
 def add_motion_references(display_path, base_start):
@@ -753,8 +767,11 @@ def main():
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
+    source = wipe_document(args.wipe, args.sides) if args.wipe else args.trajectory
+    options = trajectory_options(source, **option_overrides(args))[1] if source is not None else None
     make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table,
-                                    keepout_margin=None if args.no_keepout else args.keepout_margin)
+                                    keepout_margin=None if args.no_keepout else args.keepout_margin,
+                                    arm_velocity_limit=options.arm_speed_cap_rad_s if options else None)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     loop = Loop(make_adapter, plant, dt, auto_reset_s=args.auto_reset, whole_body=args.whole_body)
     try:
@@ -767,7 +784,6 @@ def main():
             if args.table and args.whole_body:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
-            source = wipe_document(args.wipe, args.sides) if args.wipe else args.trajectory
             if source is not None:
                 playback = load_playback(loop, source, args.table, **option_overrides(args))
                 print(f'Trajectory {playback.name}: {playback.trajectory.duration:.0f} s; '

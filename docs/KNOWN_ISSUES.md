@@ -29,6 +29,7 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Old-gripper whole-body with GP80 settings | raises on the gravity hash, then on collision frames | [ran] |
 | General hand trajectories (YAML segments, wipe lap) with feedforward, hand-path base reference and switchable options | works in sim on `bryan/trajectory`: moving circle beyond reach 7.4 mm peak; full tuned wipe lap 98.5% coverage, no faults | [ran] `docs/TRAJECTORIES.md` |
 | Odometry delay compensation | works in sim with exact report timestamps; hardware needs a measured delay | [ran] `docs/TRAJECTORIES.md` |
+| Base ripple while wiping | fixed in sim by 6 s strokes (`wipe_lap.yaml`): 0.035 -> 0.003 m/s; 3 s strokes need the elbow over the 1.2 rad/s arm cap, and raising the cap to 1.8 faults on the short side | [ran] `docs/TRAJECTORIES.md` |
 | Task priorities, relative-hand task | missing | [code] |
 | Swerve or wheel model | missing; base is 3 ideal velocity joints | [code] |
 | Base state in runtime topics | missing; `feedback` has lift and arm joints only. The Mac script reads `SimulationPlant.read_odometry()` directly | [code] |

@@ -157,7 +157,7 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [x] Track a circle moving along a line beyond arm reach, with no faults: `moving_circle.yaml`, 7.4 mm peak, 2.6 mm RMS
 - [x] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it. `idle_arm: hold_in_base` holds the hand relative to the base: swing 50° -> 5°
 - [x] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner. `free_pad_roll`, off by default: no measured gain since Eva's yaw-limit fix, and a roll cost of 0.05 or less faults
-- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`). Now 3.5 m with Eva's reference, yaw cost 500 and `base_damping` 200/500; the base still ripples sideways with each stroke
+- [x] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`). Cause: 3 s strokes need the elbow at 1.63 rad/s, over the 1.2 rad/s arm cap, so the solver borrowed base motion; the arm alone can reach every stroke. `configs/trajectories/wipe_lap.yaml` now uses 6 s strokes and a stiffer base: full lap with no faults, base ripple 0.035 -> 0.003 m/s, 1.8 mm RMS, but about 6 minutes instead of 3 (`docs/TRAJECTORIES.md`)
 
 **Shared by Friday**
 - [ ] Check-In 1 slides, one per task

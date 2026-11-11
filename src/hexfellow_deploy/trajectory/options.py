@@ -25,6 +25,10 @@ class FollowOptions:
     # yaw rate (0 = off). Hand tracking is unaffected while the arm can reach.
     base_damping_linear: float = 0.
     base_damping_yaw: float = 0.
+    # Arm joint speed cap for this trajectory, rad/s; None keeps the whole-body adapter's (1.2, chosen
+    # for hand dragging). Fast wiping strokes need the elbow at about 1.6 rad/s; below that the solver
+    # borrows base motion on every stroke. Can only narrow the profile's own joint limits.
+    arm_speed_cap_rad_s: float | None = None
     # Predict the base pose forward over the odometry delay from the commanded base velocity.
     delay_compensation: bool = False
     # If set, the assumed odometry delay in seconds; otherwise each report's own timestamp is used.
@@ -46,6 +50,9 @@ class FollowOptions:
                  self.base_reference_window_s, self.base_reference_lead_s)
         if not all(np.isfinite(c) and c >= 0 for c in costs):
             raise ValueError("Option costs and times must be finite and non-negative")
+        cap = self.arm_speed_cap_rad_s
+        if cap is not None and not (np.isfinite(cap) and cap > 0):
+            raise ValueError("arm_speed_cap_rad_s must be finite and positive")
         delay = self.assumed_odometry_delay_s
         if delay is not None and not (np.isfinite(delay) and delay >= 0):
             raise ValueError("assumed_odometry_delay_s must be finite and non-negative")
