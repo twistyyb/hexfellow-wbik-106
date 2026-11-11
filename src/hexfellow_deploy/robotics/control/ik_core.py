@@ -1102,6 +1102,7 @@ class PinkIKCore:
         self.last_base_keepout_clearance: float | None = None
         self._base_reference: np.ndarray | None = None
         self.base_reference_task: FrameTask | None = None
+        self.base_damping_task: WholeBodyDampingTask | None = None
         self.base_anchor_task: FrameTask | None = None
         if self.base_mode == "planar" and config.base_control_enabled:
             self.base_anchor_task = FrameTask(
@@ -3028,6 +3029,40 @@ class PinkIKCore:
                 raise ValueError("A base keep-out must provide constraint(xy) -> (normal, bound)")
         self._base_keepout = keepout
         self.last_base_keepout_clearance = None
+
+    def set_free_tool_roll(self, side: str, free: bool, roll_cost: float = 0.0) -> None:
+        """Loosen (or restore) the hand's rotation about its own z axis, e.g. for a round pad.
+
+        The hand task's orientation residual is in the hand's local axes, so this changes only the cost
+        on rotation about local z, to roll_cost; the other two axes, position and every hard limit are
+        unchanged. A small nonzero roll_cost keeps the roll from wandering fast.
+        """
+        if side not in self.frame_tasks:
+            raise ValueError(f"Unknown hand {side!r}")
+        if not (np.isfinite(roll_cost) and roll_cost >= 0):
+            raise ValueError("Tool roll cost must be finite and non-negative")
+        cost = np.asarray(self.frame_tasks[side].cost, dtype=float).copy()
+        cost[5] = roll_cost if free else self.config.orientation_cost
+        self.frame_tasks[side].cost = cost
+
+    def set_base_damping(self, linear_cost: float = 0.0, yaw_cost: float = 0.0) -> None:
+        """Soft cost on base x/y speed and yaw rate, so the base glides instead of chasing
+        every hand motion. Both zero removes it. Hard limits are unchanged."""
+        if not (np.isfinite(linear_cost) and np.isfinite(yaw_cost) and linear_cost >= 0 and yaw_cost >= 0):
+            raise ValueError("Base damping costs must be finite and non-negative")
+        if linear_cost == 0 and yaw_cost == 0:
+            if self.base_damping_task is not None:
+                self.tasks.remove(self.base_damping_task)
+                self.base_damping_task = None
+            return
+        if self.base_mode != "planar" or not self.config.base_control_enabled:
+            raise ValueError("Base damping requires a controlled planar base")
+        if self.base_damping_task is None:
+            self.base_damping_task = WholeBodyDampingTask(cost=0.0)
+            self.tasks.append(self.base_damping_task)
+        cost = np.zeros(self.model.nv)
+        cost[:2], cost[2] = linear_cost, yaw_cost
+        self.base_damping_task.cost = cost
 
     def set_base_reference(self, xy_yaw, *, position_cost=200.0, yaw_cost=50.0) -> None:
         """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None.

@@ -180,6 +180,31 @@ class WholeBodyPinkIK(UMIPinkIK):
         """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None."""
         self.core.set_base_reference(xy_yaw, **costs)
 
+    def set_free_pad_roll(self, side, free, roll_cost=0.):
+        """Loosen the pad's rotation about its own axis to roll_cost (the pad frame shares the IK hand
+        frame's z axis)."""
+        if not np.allclose(self.policy_T_umi[side].rotation, np.eye(3), atol=1e-9):
+            raise RuntimeError("Free pad roll needs the pad and IK hand frames to share their z axis")
+        self.core.set_free_tool_roll(side, free, roll_cost)
+
+    def set_base_damping(self, linear_cost=0., yaw_cost=0.):
+        """Soft cost on base speed and yaw rate so the base glides; both zero turns it off."""
+        self.core.set_base_damping(linear_cost, yaw_cost)
+
+    def reference_pad_poses(self):
+        """Pad-centre poses (odometry frame) of the IK's own current reference, not a measurement."""
+        model, data = self.core.model, self.data
+        self.pin.framesForwardKinematics(model, data, self.core.configuration.q)
+        return {s: data.oMf[i] * self.policy_T_umi[s].inverse() for s, i in self.frame_ids.items()}
+
+    def base_estimate_pose(self):
+        """Latest base (x, y, yaw) estimate used by the IK, odometry frame."""
+        return np.asarray(self.last_base_state["pose"], dtype=float)
+
+    def base_estimate_velocity(self):
+        """Latest base velocity estimate (vx, vy, wz), odometry frame."""
+        return np.asarray(self.last_base_state["velocity_world"], dtype=float)
+
     def step(self, measured, odometry=None):
         """Returns (joint references, body-frame base velocity, diagnostics)."""
         validate_sensor_packet(measured)
@@ -209,4 +234,7 @@ class WholeBodyPinkIK(UMIPinkIK):
                                 odometry=dict(odometry))
         joints = {n: float(result.positions[i]) for n, i in self.indices.items()}
         base_command = np.zeros(3) if result.base is None else np.asarray(result.base.velocity_body, dtype=float)
+        record = getattr(self.base_estimate, "record_command", None)
+        if record is not None and result.base is not None:
+            record(control_timestamp, np.asarray(result.base.velocity_world, dtype=float))
         return joints, base_command.tolist(), result.diagnostics
