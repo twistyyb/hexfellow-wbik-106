@@ -1,0 +1,17 @@
+# Every segment type, for reference. Each segment starts where the previous one ended and starts and
+# ends at rest. 'frame: start' makes 'to' positions relative to the hand's start; 'frame: world' makes
+# them absolute (odometry frame). 'by' is always relative to the segment's start.
+name: segment_examples
+frame: start
+hands:
+  right:
+    - {type: hold, duration: 0.5}
+    # Straight move; optional rotation about a world axis over the same time.
+    - {type: line, by: [0.15, 0.0, -0.05], duration: 2.0, rotate: {axis: [0, 0, 1], angle_deg: 20}}
+    # Circles in the plane with this normal; the center is 'radius' from the start toward 'toward'.
+    - {type: circle, radius: 0.05, normal: [0, 0, 1], toward: [0, 1, 0], turns: 2, duration: 6.0, ramp: 1.0}
+    # A vertical circle (normal along y).
+    - {type: circle, radius: 0.04, normal: [0, 1, 0], turns: 1, duration: 4.0}
+    - {type: line, to: [0.0, 0.0, 0.0], duration: 2.5, rotate: {axis: [0, 0, 1], angle_deg: -20}}
+  # 'hold' keeps a hand still; {follow: right} moves it rigidly with the other hand.
+  left: {follow: right}

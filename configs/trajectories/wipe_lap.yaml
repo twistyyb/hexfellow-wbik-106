@@ -1,0 +1,13 @@
+# Liam's wiping lap (wiping/path.py) as a trajectory, around the table in configs/scenes/wipe_table.yaml.
+# Needs --table. Arguments under wipe_lap: are passed to wipe_lap() (pattern, sides, stroke_spacing_m,
+# stroke_period_s, band, tilt_deg, ...).
+name: wipe_lap
+source: wipe_lap
+wipe_lap: {pattern: zigzag, sides: 4}
+# Tuned in simulation (docs/TRAJECTORIES.md): full lap, no faults, 98.5% coverage, base turning
+# 1096 -> 304 degrees and yaw reversals 118 -> 1 against the plain defaults; left arm swing 50 -> 5 degrees.
+options:
+  base_reference_yaw_cost: 500
+  base_damping_linear: 200
+  base_damping_yaw: 500
+  idle_arm: hold_in_base
