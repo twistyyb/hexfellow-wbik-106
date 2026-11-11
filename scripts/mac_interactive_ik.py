@@ -174,12 +174,19 @@ class Loop:
         self.solve_ms = 0.
         self.base_command = np.zeros(3)
         self.last_command = None     # (command, mit) of the last good tick
+        # Optional trajectory velocities sent with the targets: ({side: body twist}, {side: body acceleration}).
+        self.target_derivatives = None
+        # Called with each new adapter (startup and fault reset), e.g. to apply trajectory options.
+        self.configure_adapter = None
         self.start_controller()
 
     def start_controller(self):
         """Fresh controller seeded from the measured state (startup and fault reset)."""
         self.reset_targets()
+        self.target_derivatives = None
         self.adapter = self.make_adapter()
+        if self.configure_adapter is not None:
+            self.configure_adapter(self.adapter)
         self.adapter.track(self.adapter_targets())
         if self.whole_body:
             self.adapter.initialize_reference(packet(self.plant.read()), self.plant.read_odometry())
@@ -224,7 +231,12 @@ class Loop:
                 self.plant.advance(self.dt)
             return
         measured = self.plant.read()
-        self.adapter.track(self.adapter_targets())
+        if self.target_derivatives is None:
+            self.adapter.track(self.adapter_targets())
+        else:
+            twists, accelerations = self.target_derivatives
+            self.adapter.track(self.adapter_targets(), body_twists=twists, body_accelerations=accelerations,
+                               sample_timestamp_s=measured['timestamp_s'])
         began = time.perf_counter()
         try:
             if self.whole_body:
@@ -239,6 +251,7 @@ class Loop:
             self.status = 'FAULT (press R to reset)' if self.auto_reset_s is None else 'FAULT (auto-reset)'
             print(f'IK fault: {error}', flush=True)
             self.reset_targets()
+            self.target_derivatives = None
             self.hold_base()
             if self.step_index > 0:
                 self.plant.advance(self.dt)
@@ -352,6 +365,122 @@ def planar_pose_from(frame):
     return float(np.arctan2(frame[1][1, 0], frame[1][0, 0]))
 
 
+# --------------------------------------------------------------------------- trajectories
+class TrajectoryPlayback:
+    """Plays a trajectory into a Loop: hand targets with velocities, and the base reference, every tick.
+
+    Call before_tick() before loop.tick() and after_tick() after it. Time stops while paused or faulted.
+    """
+
+    def __init__(self, loop, trajectory, options, reference=None, name='trajectory'):
+        from hexfellow_deploy.trajectory.follow import TrajectoryFollower
+        self.loop, self.trajectory, self.options, self.reference, self.name = loop, trajectory, options, reference, name
+        self.follower = TrajectoryFollower(trajectory, options, loop.odometry_frame)
+        self.time, self.paused = 0., False
+        loop.configure_adapter = self.configure
+        self.configure(loop.adapter)
+
+    def configure(self, adapter):
+        """Applied to every new controller: startup and each fault reset."""
+        options = self.options
+        adapter.set_base_damping(options.base_damping_linear, options.base_damping_yaw)
+        adapter.set_free_pad_roll('right', options.free_pad_roll, options.pad_roll_cost)
+        if options.delay_compensation:
+            from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
+            adapter.base_estimate = PredictedBaseEstimate(options.assumed_odometry_delay_s)
+        self.follower.left_in_base = None
+
+    @property
+    def done(self):
+        return self.time >= self.trajectory.duration
+
+    def before_tick(self):
+        if self.paused or self.loop.fault is not None:
+            self.loop.target_derivatives = None
+            return
+        poses, twists, accelerations = self.follower.targets(self.time, self.loop.adapter)
+        self.loop.targets = poses
+        self.loop.target_derivatives = None if twists is None else (twists, accelerations)
+        if self.reference is not None:
+            self.loop.adapter.set_base_reference(self.reference(min(self.time, self.trajectory.duration)),
+                                                 position_cost=self.options.base_reference_cost,
+                                                 yaw_cost=self.options.base_reference_yaw_cost)
+
+    def after_tick(self):
+        if not self.paused and self.loop.fault is None:
+            self.time += self.loop.dt
+
+    def path_ahead(self, side='right', seconds=6., step=.1):
+        """Upcoming target positions, for drawing."""
+        times = self.time + np.arange(0., seconds + step / 2, step)
+        return [self.trajectory.sample(min(t, self.trajectory.duration))[side].position for t in times]
+
+
+def load_playback(loop, source, table=None, **overrides):
+    """source: a trajectory YAML path or an already parsed document. overrides: FollowOptions fields
+    (None leaves the file's value). With base_reference on, wiping laps use Eva's recommended base
+    trajectory and other trajectories one computed from the hand path."""
+    from hexfellow_deploy.trajectory import FollowOptions, trajectory_from_spec
+    document = source if isinstance(source, dict) else yaml.safe_load(Path(source).read_text())
+    trajectory = trajectory_from_spec(document, dict(loop.targets), table)
+    options = FollowOptions.from_dict(document.get('options')).updated(**overrides)
+    reference = None
+    keepout = loop.adapter.core._base_keepout
+    if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
+        from hexfellow_deploy.wiping.base_reference import base_reference
+        reference = base_reference(trajectory, planar_pose(loop.plant.data), keepout)
+    elif options.base_reference:
+        from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+        reference = auto_base_reference(trajectory, planar_pose(loop.plant.data), window_s=options.base_reference_window_s,
+                                        lead_s=options.base_reference_lead_s, keepout=keepout)
+    name = document.get('name') or (Path(source).stem if not isinstance(source, dict) else 'trajectory')
+    return TrajectoryPlayback(loop, trajectory, options, reference, name)
+
+
+def add_option_arguments(parser):
+    """Command-line overrides for FollowOptions; unset flags keep the trajectory file's values."""
+    group = parser.add_argument_group('trajectory options (override the file\'s options: section)')
+    group.add_argument('--feedforward', action=argparse.BooleanOptionalAction, default=None,
+                       help='send trajectory velocities and accelerations with each pose')
+    group.add_argument('--free-pad-roll', action=argparse.BooleanOptionalAction, default=None,
+                       help='let the right pad turn freely about its own axis')
+    group.add_argument('--pad-roll-cost', type=float, default=None, metavar='COST',
+                       help='with --free-pad-roll, the remaining cost on the pad roll (default 0.5; normal 2.1)')
+    group.add_argument('--idle-arm', choices=['trajectory', 'hold_in_base'], default=None,
+                       help="left arm: follow the trajectory, or hold still relative to the base")
+    group.add_argument('--base-damping', type=float, nargs=2, metavar=('LINEAR', 'YAW'), default=None,
+                       help='damp base speed and yaw rate so it glides (0 0 = off)')
+    group.add_argument('--delay-compensation', action=argparse.BooleanOptionalAction, default=None,
+                       help='predict the base pose over the odometry delay from commanded velocity')
+    group.add_argument('--assumed-delay', type=float, default=None, metavar='S',
+                       help='with --delay-compensation, assume this odometry delay instead of report timestamps')
+    group.add_argument('--base-reference', action=argparse.BooleanOptionalAction, default=None,
+                       help='guide the base with a soft reference (wiping: recommended trajectory; else from the hand path)')
+    group.add_argument('--reference-costs', type=float, nargs=2, metavar=('POSITION', 'YAW'), default=None,
+                       help='how strongly the base follows its reference (default 200 50)')
+    group.add_argument('--reference-window', type=float, default=None, metavar='S',
+                       help='hand-path base reference: averaging window, s')
+    group.add_argument('--reference-lead', type=float, default=None, metavar='S',
+                       help='hand-path base reference: look this far ahead, s')
+
+
+def option_overrides(args):
+    damping = args.base_damping or (None, None)
+    reference_costs = args.reference_costs or (None, None)
+    return dict(feedforward=args.feedforward, free_pad_roll=args.free_pad_roll, pad_roll_cost=args.pad_roll_cost,
+                idle_arm=args.idle_arm,
+                base_damping_linear=damping[0], base_damping_yaw=damping[1],
+                delay_compensation=args.delay_compensation, assumed_odometry_delay_s=args.assumed_delay,
+                base_reference=args.base_reference, base_reference_cost=reference_costs[0],
+                base_reference_yaw_cost=reference_costs[1], base_reference_window_s=args.reference_window,
+                base_reference_lead_s=args.reference_lead)
+
+
+def wipe_document(pattern, sides):
+    return {'name': f'wipe_{pattern}_{sides}', 'source': 'wipe_lap',
+            'wipe_lap': {'pattern': pattern, 'sides': sides}}
+
+
 def add_motion_references(display_path, base_start):
     """Display-only references for seeing the base move: a 0.5 m floor grid, short
     posts every metre, a marker at the start pose and a heading arrow on the base.
@@ -397,28 +526,43 @@ class BaseTrail:
         self.spacing, self.max_points = spacing_m, max_points
         self.points = []
 
+    def __init__(self, spacing_m=.03, max_points=1500, height=.012, color=(.2, .9, .4, .9), width=.008):
+        self.spacing, self.max_points = spacing_m, max_points
+        self.height, self.color, self.width = height, np.array(color, dtype=np.float32), width
+        self.points = []
+
     def update(self, position):
-        point = np.array([position[0], position[1], .012])
+        point = np.array([position[0], position[1], self.height if self.height is not None else position[2]])
         if not self.points or np.linalg.norm(point - self.points[-1]) >= self.spacing:
             self.points.append(point)
             del self.points[:-self.max_points]
 
     def draw(self, scene):
-        scene.ngeom = 0
-        for start, end in zip(self.points, self.points[1:]):
-            if scene.ngeom >= scene.maxgeom:
-                break
-            geom = scene.geoms[scene.ngeom]
-            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9),
-                                np.array([.2, .9, .4, .9], dtype=np.float32))
-            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, .008, start, end)
-            scene.ngeom += 1
+        draw_polyline(scene, self.points, self.color, self.width)
+
+
+def draw_polyline(scene, points, color, width):
+    """Appends capsules joining the points to a user scene (callers reset scene.ngeom once per frame)."""
+    color = np.asarray(color, dtype=np.float32)
+    for start, end in zip(points, points[1:]):
+        if scene.ngeom >= scene.maxgeom:
+            break
+        if np.linalg.norm(np.asarray(end) - start) < 1e-6:
+            continue
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), color)
+        mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, width, np.asarray(start, float),
+                             np.asarray(end, float))
+        scene.ngeom += 1
 
 
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
+PAUSE_KEY = ord('8')
+PATH_AHEAD_COLOR = (1., .55, .1, .9)     # upcoming right-hand target path
+HAND_TRACE_COLOR = (.25, .6, 1., .8)     # where the right pad actually went
 
 
-def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None, base_reference=None):
+def run_viewer(loop, output, linked=False, playback=None, speed=1., coverage=None):
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -428,6 +572,7 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
     handle_side = {model.body(f'{s}_drag_target').id: s for s in SIDES}
     handle_ids = set(handle_side)
     trail = BaseTrail()
+    hand_trace = BaseTrail(spacing_m=.01, max_points=3000, height=None, color=HAND_TRACE_COLOR, width=.004)
     quat = np.zeros(4)
 
     def write_handles():
@@ -479,6 +624,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                 if key == LINK_KEY:
                     linked = not linked
                     print(f'Targets {"linked" if linked else "independent"}', flush=True)
+                if key == PAUSE_KEY and playback is not None:
+                    playback.paused = not playback.paused
+                    print(f'Trajectory {"paused" if playback.paused else "resumed"} at {playback.time:.1f} s', flush=True)
                 if key in (32, ord('R')):
                     loop.reset()
                     with viewer.lock():
@@ -491,19 +639,23 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                     read_handles(handle_side[viewer.perturb.select])
                 else:
                     viewer.perturb.active = 0   # only the red handles are draggable
-                if trajectory is not None and loop.fault is None:
-                    loop.targets = trajectory(tick * loop.dt)
-                    if base_reference is not None:
-                        loop.adapter.set_base_reference(base_reference(tick * loop.dt))
+                if playback is not None:
+                    playback.before_tick()
             loop.tick()
+            if playback is not None:
+                playback.after_tick()
             tick += 1
+            hand_now = site_world(loop.plant.data, 'right')[0]
             if coverage is not None:
-                coverage.update(site_world(loop.plant.data, 'right')[0])
+                coverage.update(hand_now)
+            if playback is not None:
+                hand_trace.update(hand_now)
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
                     show_plant()
                     write_handles()
+                    viewer.user_scn.ngeom = 0
                     if loop.whole_body:     # keep the camera on the robot as it drives
                         base_now = data.body(BASE).xpos.copy()
                         viewer.cam.lookat[:2] += (base_now - followed_base)[:2]
@@ -512,6 +664,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                         trail.draw(viewer.user_scn)
                     if coverage is not None:
                         coverage.draw(viewer.user_scn)
+                    if playback is not None:
+                        draw_polyline(viewer.user_scn, playback.path_ahead(), PATH_AHEAD_COLOR, .005)
+                        hand_trace.draw(viewer.user_scn)
                 lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
                          f'Position error L/R: {e["left"][0]:.1f} / {e["right"][0]:.1f} mm\n'
                          f'Rotation error L/R: {e["left"][1]:.1f} / {e["right"][1]:.1f} deg')
@@ -522,13 +677,24 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                               f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
                 if coverage is not None:
                     lines += f'\nTable covered: {100 * coverage.fraction:.1f}%'
+                if playback is not None:
+                    o = playback.options
+                    lines += (f'\nTrajectory {playback.name}: {playback.time:.1f} / {playback.trajectory.duration:.1f} s'
+                              f'{"  PAUSED (8)" if playback.paused else ""}'
+                              f'\nOptions: feedforward {"on" if o.feedforward else "off"}, '
+                              f'pad roll {"free" if o.free_pad_roll else "fixed"}, left arm {o.idle_arm}, '
+                              f'base damping {o.base_damping_linear:g}/{o.base_damping_yaw:g}, '
+                              f'delay comp {"on" if o.delay_compensation else "off"}, '
+                              f'base ref {"on" if playback.reference is not None else "off"}')
+                controls = (f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
+                            'R / Space: reset targets / clear fault | Q: quit')
+                if playback is not None:
+                    controls = '8: pause/resume trajectory | ' + controls
                 viewer.set_texts([
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,
                      f'SIMULATION | {mode}', lines),
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
-                     'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates',
-                     f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
-                     'R / Space: reset targets / clear fault | Q: quit')])
+                     'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates', controls)])
                 viewer.sync()
             next_time += loop.dt / speed
             lag = next_time - time.perf_counter()
@@ -553,8 +719,9 @@ def main():
                         help='with --whole-body --table, the IK keeps the base this far beyond its footprint radius '
                              'from the table (default 0.05)')
     parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off, for comparison')
-    parser.add_argument('--no-base-reference', action='store_true',
-                        help='with --wipe, do not guide the base along the recommended base trajectory')
+    parser.add_argument('--trajectory', type=Path, default=None, metavar='FILE',
+                        help='play a hand trajectory from a YAML file (needs --whole-body); see docs/TRAJECTORIES.md')
+    add_option_arguments(parser)
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -579,6 +746,10 @@ def main():
         parser.error('--odom-* options need --whole-body')
     if args.wipe and not (args.whole_body and args.table):
         parser.error('--wipe needs --whole-body and --table')
+    if args.trajectory and not args.whole_body:
+        parser.error('--trajectory needs --whole-body')
+    if args.trajectory and args.wipe:
+        parser.error('use either --trajectory or --wipe')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -592,20 +763,18 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            trajectory = coverage = reference = None
-            if args.wipe:
+            playback = coverage = None
+            if args.table and args.whole_body:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
-                from hexfellow_deploy.wiping.path import wipe_lap
-                trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
-                print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
-                if not args.no_base_reference:
-                    from hexfellow_deploy.wiping.base_reference import base_reference
-                    keepout = loop.adapter.core._base_keepout
-                    reference = base_reference(trajectory, planar_pose(plant.data), keepout)
-                    print('Base follows the recommended base trajectory', flush=True)
+            source = wipe_document(args.wipe, args.sides) if args.wipe else args.trajectory
+            if source is not None:
+                playback = load_playback(loop, source, args.table, **option_overrides(args))
+                print(f'Trajectory {playback.name}: {playback.trajectory.duration:.0f} s; '
+                      f'options {playback.options.describe()}; '
+                      f'base reference {"on" if playback.reference is not None else "off"}', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
-                       trajectory=trajectory, speed=args.speed, coverage=coverage, base_reference=reference)
+                       playback=playback, speed=args.speed, coverage=coverage)
     finally:
         plant.close()
 
