@@ -151,13 +151,13 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] If time: detect the cube on the table
 
 **Week 1 task 4: whole-body IK follows a general trajectory** (Bryan)
-- [ ] Track time-parameterized hand trajectories (pose plus velocity) smoothly
-- [ ] Add the base reference input and the hook for the keep-out constraint
-- [ ] Reduce faults and base yaw oscillation; add odometry delay compensation
-- [ ] Track a circle moving along a line beyond arm reach, with no faults
-- [ ] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it
-- [ ] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner
-- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`)
+- [x] Track time-parameterized hand trajectories (pose plus velocity) smoothly: `trajectory/` module, YAML segments, `--trajectory` in the viewer, `scripts/run_trajectory.py` (`docs/TRAJECTORIES.md`)
+- [x] Add the base reference input and the hook for the keep-out constraint (Eva's `set_base_reference` and `set_base_keepout`; plus a base reference computed from any hand path)
+- [x] Reduce faults and base yaw oscillation; add odometry delay compensation. Reference yaw cost 500 takes yaw reversals on a full lap from 118 to 1; `delay_compensation` recovers the no-delay error at 60 and 100 ms
+- [x] Track a circle moving along a line beyond arm reach, with no faults: `moving_circle.yaml`, 7.4 mm peak, 2.6 mm RMS
+- [x] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it. `idle_arm: hold_in_base` holds the hand relative to the base: swing 50° -> 5°
+- [x] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner. `free_pad_roll`, off by default: no measured gain since Eva's yaw-limit fix, and a roll cost of 0.05 or less faults
+- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`). Now 3.5 m with Eva's reference, yaw cost 500 and `base_damping` 200/500; the base still ripples sideways with each stroke
 
 **Shared by Friday**
 - [ ] Check-In 1 slides, one per task

@@ -1,0 +1,185 @@
+"""Trajectories, follow options, the predicted base estimate and a short closed-loop playback."""
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pinocchio as pin
+import pytest
+import yaml
+
+from hexfellow_deploy.workspace import activate
+
+WORKSPACE = activate(Path(__file__).resolve().parents[1])
+from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
+from hexfellow_deploy.trajectory import FollowOptions, FunctionTrajectory, SegmentTrajectory, trajectory_from_spec
+from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+from hexfellow_deploy.trajectory.trajectory import ramped
+
+START = {"right": (np.array([0.5, -0.3, 1.0]), np.eye(3)),
+         "left": (np.array([0.5, 0.3, 1.0]), pin.exp3(np.array([0., 0., 0.3])))}
+
+
+def _numeric(trajectory, side, t, h=1e-4):
+    """Finite-difference velocity and acceleration of position and rotation."""
+    before, now, after = (trajectory.sample(x)[side] for x in (t - h, t, t + h))
+    velocity = (after.position - before.position) / (2 * h)
+    acceleration = (after.position - 2 * now.position + before.position) / h ** 2
+    angular = now.rotation @ pin.log3(before.rotation.T @ after.rotation) / (2 * h)
+    return velocity, acceleration, angular
+
+
+SEGMENTS = {"hands": {
+    "right": [{"type": "hold", "duration": 0.5},
+              {"type": "line", "by": [0.2, 0.1, -0.05], "duration": 2.0, "rotate": {"axis": [0, 0, 1], "angle_deg": 30}},
+              {"type": "circle", "radius": 0.05, "turns": 2, "duration": 4.0, "ramp": 1.0, "drift": [0.3, 0., 0.]}],
+    "left": {"follow": "right"}}}
+
+
+@pytest.mark.parametrize("t", [0.9, 1.5, 2.7, 3.0, 4.2, 5.9])
+def test_segment_derivatives_match_finite_differences(t):
+    trajectory = SegmentTrajectory(SEGMENTS, START)
+    for side in ("right", "left"):
+        sample = trajectory.sample(t)[side]
+        velocity, acceleration, angular = _numeric(trajectory, side, t)
+        np.testing.assert_allclose(sample.linear_velocity, velocity, atol=1e-5)
+        np.testing.assert_allclose(sample.linear_acceleration, acceleration, atol=1e-3)
+        np.testing.assert_allclose(sample.angular_velocity, angular, atol=1e-5)
+
+
+def test_segments_join_at_rest_and_end_where_specified():
+    trajectory = SegmentTrajectory(SEGMENTS, START)
+    assert trajectory.duration == pytest.approx(6.5)
+    for t in (0.5, 2.5, 6.5):
+        sample = trajectory.sample(t)["right"]
+        np.testing.assert_allclose(sample.linear_velocity, 0., atol=1e-9)
+    end = trajectory.sample(10.)["right"]
+    np.testing.assert_allclose(end.position, START["right"][0] + [0.2 + 0.3, 0.1, -0.05], atol=1e-9)
+    np.testing.assert_allclose(end.rotation, pin.exp3(np.radians([0, 0, 30])), atol=1e-9)
+
+
+def test_follower_keeps_its_offset_and_world_frame_is_absolute():
+    trajectory = SegmentTrajectory(SEGMENTS, START)
+    for t in (1.0, 3.3):
+        right, left = trajectory.sample(t)["right"], trajectory.sample(t)["left"]
+        offset0 = START["right"][1].T @ (START["left"][0] - START["right"][0])
+        np.testing.assert_allclose(right.rotation.T @ (left.position - right.position), offset0, atol=1e-9)
+    world = SegmentTrajectory({"frame": "world", "hands": {"right": [{"type": "line", "to": [1., 0., 1.], "duration": 1.}]}},
+                              START)
+    np.testing.assert_allclose(world.sample(1.)["right"].position, [1., 0., 1.])
+
+
+def test_body_acceleration_is_the_derivative_of_the_body_twist():
+    trajectory = SegmentTrajectory(SEGMENTS, START)
+    h, t = 1e-4, 1.7
+    twists = [trajectory.sample(x)["right"].body_twist() for x in (t - h, t + h)]
+    np.testing.assert_allclose(trajectory.sample(t)["right"].body_acceleration(), (twists[1] - twists[0]) / (2 * h),
+                               atol=1e-3)
+
+
+def test_ramped_profile_is_continuous_and_reaches_one():
+    times = np.linspace(0, 5, 2001)
+    values = np.array([ramped(t, 5., 1.) for t in times])
+    assert values[0, 0] == pytest.approx(0.) and values[-1, 0] == pytest.approx(1.)
+    step = times[1] - times[0]
+    # Speed has no jumps: it never changes faster than the profile's own acceleration allows.
+    assert np.max(np.abs(np.diff(values[:, 1]))) <= np.max(np.abs(values[:, 2])) * step * 1.01
+    np.testing.assert_allclose(np.gradient(values[:, 0], times), values[:, 1], atol=1e-3)
+
+
+def test_function_trajectory_differentiates_numerically():
+    def pose(t):
+        return {"right": (np.array([np.sin(t), 0., 1.]), pin.exp3(np.array([0., 0., 0.5 * t]))),
+                "left": START["left"]}
+    sample = FunctionTrajectory(pose, 10.).sample(2.)["right"]
+    np.testing.assert_allclose(sample.linear_velocity, [np.cos(2.), 0, 0], atol=1e-4)
+    np.testing.assert_allclose(sample.linear_acceleration, [-np.sin(2.), 0, 0], atol=1e-3)
+    np.testing.assert_allclose(sample.angular_velocity, [0, 0, 0.5], atol=1e-6)
+
+
+def test_bad_specs_are_rejected():
+    with pytest.raises(ValueError, match="Unknown segment type"):
+        SegmentTrajectory({"hands": {"right": [{"type": "spiral", "duration": 1}]}}, START)
+    with pytest.raises(ValueError, match="exactly one"):
+        SegmentTrajectory({"hands": {"right": [{"type": "line", "duration": 1}]}}, START)
+    with pytest.raises(ValueError, match="other hand"):
+        SegmentTrajectory({"hands": {"right": {"follow": "right"}}}, START)
+    with pytest.raises(ValueError, match="Unknown trajectory source"):
+        trajectory_from_spec({"source": "nope"}, START)
+
+
+@pytest.mark.parametrize("path", sorted((WORKSPACE / "configs/trajectories").glob("*.yaml")))
+def test_example_trajectory_files_load(path):
+    document = yaml.safe_load(path.read_text())
+    trajectory = trajectory_from_spec(document, START)
+    FollowOptions.from_dict(document.get("options"))
+    assert trajectory.duration > 0
+    assert set(trajectory.sample(trajectory.duration / 2)) == {"left", "right"}
+
+
+def test_options_validate_and_override():
+    with pytest.raises(ValueError, match="Unknown options"):
+        FollowOptions.from_dict({"glide": True})
+    with pytest.raises(ValueError, match="idle_arm"):
+        FollowOptions(idle_arm="limp")
+    options = FollowOptions.from_dict({"free_pad_roll": True}).updated(free_pad_roll=None, base_damping_linear=5.)
+    assert options.free_pad_roll and options.base_damping_linear == 5.
+
+
+def test_predicted_base_estimate_integrates_commands_over_the_delay():
+    estimate = PredictedBaseEstimate()
+    for k in range(20):
+        estimate.record_command(1.0 + 0.01 * k, [0.2, 0., 0.1])
+    report = dict(odom=[1., 2., 0.3], body_velocity=[0., 0., 0.], timestamp_s=1.09, received_s=1.19)
+    pose, velocity = estimate(report, 1.19)
+    np.testing.assert_allclose(pose, [1. + 0.2 * 0.1, 2., 0.3 + 0.1 * 0.1], atol=1e-9)
+    np.testing.assert_allclose(velocity, [0.2, 0., 0.1])
+    assumed = PredictedBaseEstimate(assumed_delay_s=0.05)
+    for k in range(20):
+        assumed.record_command(1.0 + 0.01 * k, [0.2, 0., 0.])
+    assert assumed(report, 1.19)[0][0] == pytest.approx(1. + 0.2 * 0.05)
+
+
+def test_auto_base_reference_keeps_the_start_offset_and_smooths_circles():
+    spec = {"hands": {"right": [{"type": "circle", "radius": 0.05, "turns": 6, "duration": 12., "ramp": 1.,
+                                 "drift": [1.0, 0., 0.]}]}}
+    trajectory = SegmentTrajectory(spec, START)
+    reference = auto_base_reference(trajectory, [0., 0., 0.], window_s=3.)
+    np.testing.assert_allclose(reference(0.), [0., 0., 0.], atol=1e-3)
+    np.testing.assert_allclose(reference(12.), [1.0, 0., 0.], atol=1e-3)
+    # The circles' center is 5 cm to the left of their start point; averaged over the window, the
+    # reference follows the center, not each circle.
+    sideways = [abs(reference(t)[1] - 0.05) for t in np.linspace(3, 9, 50)]
+    assert max(sideways) < 0.01
+
+
+def _script():
+    spec = importlib.util.spec_from_file_location("mac_interactive_ik", WORKSPACE / "scripts/mac_interactive_ik.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_playback_tracks_a_drifting_circle_beyond_reach(tmp_path):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    document = {"name": "short_circle", "hands": {
+        "right": [{"type": "circle", "radius": 0.05, "turns": 2, "duration": 8., "ramp": 1., "drift": [0.5, 0., 0.]}],
+        "left": "hold"}, "options": {"idle_arm": "hold_in_base", "delay_compensation": True,
+                                     "base_damping_linear": 10., "base_damping_yaw": 10., "free_pad_roll": True}}
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        playback = script.load_playback(loop, document)
+        base_start = script.planar_pose(plant.data)
+        worst = 0.
+        while not playback.done:
+            playback.before_tick()
+            loop.tick()
+            playback.after_tick()
+            worst = max(worst, loop.errors()["right"][0])
+        assert loop.faults == 0
+        assert loop.adapter.core.base_damping_task is not None
+        assert playback.reference is not None
+        assert script.planar_pose(plant.data)[0] - base_start[0] > 0.3
+        assert worst < 20.
+    finally:
+        plant.close()

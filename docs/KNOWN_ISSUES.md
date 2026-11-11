@@ -27,7 +27,9 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Whole-body small drags | v3: linked drags up to about 10 cm leave the base parked (v1/v2 moved it on almost every drag) | [ran] |
 | Whole-body with GP80 under odometry error | 60 ms delay: 24-29 mm peak; 2% scale: about 18 mm final; 5 mm noise at 50 Hz: up to 100 mm peak, base yaw wanders; no compensation yet | [ran] |
 | Old-gripper whole-body with GP80 settings | raises on the gravity hash, then on collision frames | [ran] |
-| Lookahead, task priorities, relative-hand task | missing | [code] |
+| General hand trajectories (YAML segments, wipe lap) with feedforward, hand-path base reference and switchable options | works in sim on `bryan/trajectory`: moving circle beyond reach 7.4 mm peak; full tuned wipe lap 98.5% coverage, no faults | [ran] `docs/TRAJECTORIES.md` |
+| Odometry delay compensation | works in sim with exact report timestamps; hardware needs a measured delay | [ran] `docs/TRAJECTORIES.md` |
+| Task priorities, relative-hand task | missing | [code] |
 | Swerve or wheel model | missing; base is 3 ideal velocity joints | [code] |
 | Base state in runtime topics | missing; `feedback` has lift and arm joints only. The Mac script reads `SimulationPlant.read_odometry()` directly | [code] |
 | Vendor odometry | read only in `robotics/hardware/` session paths; accuracy unmeasured | [code] |

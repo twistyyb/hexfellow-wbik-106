@@ -84,6 +84,16 @@ drives when the arms need help, its pose comes from simulated wheel odometry
 .venv/bin/python scripts/mac_interactive_ik.py --whole-body --headless 0    # 1 m forward/back/sideways, 90° turn
 ```
 
+**Hand trajectories.** `--trajectory FILE` plays a timed hand trajectory (YAML segments, or the
+wiping lap) with velocities, a base reference and switchable options; `8` pauses it.
+`scripts/run_trajectory.py FILE` runs one headless and saves metrics and a plot. Examples are in
+`configs/trajectories/`; see [docs/TRAJECTORIES.md](docs/TRAJECTORIES.md).
+
+```bash
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --trajectory configs/trajectories/moving_circle.yaml
+.venv/bin/python scripts/run_trajectory.py configs/trajectories/wipe_lap.yaml --table
+```
+
 **Table wiping (our project).** `--table` adds the table from `configs/scenes/wipe_table.yaml`, with
 ArUco markers on its corners. `--wipe` drives the right hand around it and paints the area the sponge
 covered green, with the percentage on screen. `--speed` plays back faster than real time.
