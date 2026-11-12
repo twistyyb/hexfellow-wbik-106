@@ -25,6 +25,12 @@ The viewer plays it live; a headless runner saves metrics and a plot.
 In the viewer, the orange line is the right hand's target path for the next 6 s and the blue line is
 where the right pad actually went. The on-screen text shows trajectory time and the active options.
 
+**Other tables:** `--table FILE` takes any table description; every part (scene, keep-out, path, base
+reference, coverage) reads it. Change `size_m`, the marker corners, and the center `x = 0.6 + depth/2`
+so the near edge stays 0.6 m out; otherwise the base starts inside the keep-out.
+`configs/scenes/wipe_table_square.yaml` is a 1 x 1 m example. Tuned lap on it: no faults, 4.5 mm peak,
+1.4 mm RMS, 84.8% coverage (the middle is out of reach), base 3 cm outside the keep-out at closest.
+
 ## Writing a trajectory
 
 ```yaml

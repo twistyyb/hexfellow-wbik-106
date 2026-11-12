@@ -1,0 +1,17 @@
+# Square 1 x 1 m variant of wipe_table.yaml for testing. Near edge kept 0.6 m out: x = 0.6 + depth/2.
+# Odometry frame: the base pose at startup, x forward, y left, z up from the floor.
+# Table frame: origin at the center of the tabletop surface, x away from the robot's start, y left.
+schema_version: 1
+table:
+  size_m: [1.0, 1.0]
+  surface_height_m: 0.75
+  pose_odometry_xyyaw: [1.1, 0.0, 0.0]
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.10
+  # Corners counterclockwise from above, starting near-right. Centers in the table frame.
+  corners:
+    - {id: 0, center_table_m: [-0.425, -0.425]}
+    - {id: 1, center_table_m: [0.425, -0.425]}
+    - {id: 2, center_table_m: [0.425, 0.425]}
+    - {id: 3, center_table_m: [-0.425, 0.425]}
