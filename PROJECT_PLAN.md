@@ -121,6 +121,7 @@ In order, by phase. Pick up any open task in the current phase.
 ### 1. Setup
 - [x] Decide the controller: Bryan's whole-body stack
 - [x] Merge `bryan/whole-body-drag` into `main`
+- [x] Merge the week 1 branches (`bryan/trajectory` with Eva's `eva/collision-check`, and Varun's `head-camera`) into `main` (2026-11-11)
 - [x] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
 
