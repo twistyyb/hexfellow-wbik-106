@@ -107,6 +107,9 @@ covered green, with the percentage on screen. `--speed` plays back faster than r
 `--sides 1-4` sets how many sides to wipe; the full lap (4) currently faults at the third corner
 (see `PROJECT_PLAN.md`).
 
+The head camera view, ArUco table sensing and cubes on the table are in
+[Head camera, table sensing and objects](#head-camera-table-sensing-and-objects-simulation) below.
+
 **5. Benchmarks** run as documented in `docs/GENERAL_IK.md`, e.g.:
 
 ```bash
@@ -126,6 +129,104 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.be
 
 Not supported on macOS: the multi-process runtime (`hexfellow-deploy`, including
 `--interactive-ik`) and anything touching hardware. Use a Linux machine for those.
+
+## Head camera, table sensing and objects (simulation)
+
+Perception for the wiping task, added to `scripts/mac_interactive_ik.py`. Everything is simulation
+only; the camera image and the detections are display and estimation output and **do not feed the
+controller** yet. Launch viewer runs with `mjpython` on macOS (plain `python` on Linux); headless
+runs use `python`.
+
+```bash
+# 1. The robot's head camera in a second window (during any run, e.g. the wipe lap)
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --head-camera
+
+# 2. Find the table from the ArUco markers on its corners
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table
+.venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --sense-table --headless 0   # prints the result
+
+# 3. Put 5 cm cubes on the table (random, or at chosen spots in the table frame)
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 3 --head-camera
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cube 0 0.3 --cube -0.1 -0.5
+
+# 4. Sense the table, then detect the objects on it
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 4 --sense-table --detect-objects
+.venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --cubes 4 --sense-table --detect-objects --headless 0
+```
+
+| Flag | Needs | What it does |
+|---|---|---|
+| `--head-camera` | viewer | Second window with the head camera (`policy_rgb`, calibrated ZED intrinsics, 640x360). With `--table`, ArUco markers are outlined. |
+| `--head-camera-fps HZ` | | Camera window frame rate (default 30); also used by `--sense-table` |
+| `--head-camera-scale X` | | Initial window size as a multiple of 640x360 (default 2) |
+| `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. Not combinable with `--wipe` or `--head-camera` (it opens its own camera window). |
+| `--sense-backoff M` | `--sense-table` | How far the robot backs away to see all four corners (default 0.7 m) |
+| `--sense-rate HZ` | `--sense-table` | Sensing frames per second (default 5) |
+| `--cubes N` | `--table` | N cubes at random, clear of the edges, the markers and each other |
+| `--cube X Y` | `--table` | One cube at X, Y m in the table frame (origin at the tabletop centre, x away from the robot, y left); repeatable, combinable with `--cubes` |
+| `--cube-seed S` | `--cubes` | Random layout seed (default 0); same seed, same layout |
+| `--detect-objects` | `--sense-table` | Detect objects on the table from head-camera depth |
+| `--depth-noise C` | `--detect-objects` | Stereo-like depth noise, sigma = C x range^2 (C = 0.005 is about 1 cm at 1.5 m) |
+
+**What you see.** The camera window renders the head camera at 30 fps, anti-aliased, with
+MuJoCo's overlay font. Sensing runs separately on the exact calibrated image (no anti-aliasing,
+1920x1080 for `--sense-table`), so it does not slow the picture down; its results are drawn as
+3D overlays: green marker outlines with red/green/blue axes, magenta boxes around detected
+objects. The bottom-left panel shows the preview and sensing rates, the markers seen with
+their distances, and the objects with their sizes. In the main viewer, the sensed table is
+drawn in orange over the real one and the detected objects in magenta, with the current
+estimate and its error on screen.
+
+**Output files** (in the run folder, `runs/mac_wbik_<time>/` unless `--output` is given):
+
+| File | Contents |
+|---|---|
+| `sensed_table.yaml` | The sensed table, in the same schema as `configs/scenes/wipe_table.yaml` (odometry frame), plus a `sensed:` block with the corners and the markers used |
+| `sensed_objects.yaml` | Detected objects: centre (odometry frame), size, yaw, number of frames |
+| `table_sensing.json` | Every sighting per frame, the estimates, and the error against the simulated table and cubes |
+| `cubes.yaml` | The cubes' starting poses (simulator truth, for scoring) |
+
+**How it works.**
+
+* *Table from ArUco markers* (`src/hexfellow_deploy/wiping/table_sensing.py`): detect the
+  AprilTag 36h11 corner markers named in `wipe_table.yaml`; `solvePnP` (IPPE_SQUARE) per marker;
+  camera to base frame by forward kinematics of the joints; base to odometry frame by wheel
+  odometry. Marker centres are averaged per ID across frames (sightings over 1.8 m away or with a
+  flipped normal are dropped), then a rectangle is fitted: pose by a 2D rigid fit, length and
+  width from the marker spacing plus their known inset from the edges, height from the marker
+  heights. Known in advance: the marker dictionary, size, IDs, corners and insets. Sensed: pose,
+  size and height.
+* *Objects on the table* (`src/hexfellow_deploy/wiping/object_detection.py`): no RANSAC and no
+  colour. The plane comes from the markers above, then the depth image does the rest. Back-project
+  depth pixels to 3D; keep points over the sensed tabletop and 1.5-40 cm above its surface; drop
+  points on the robot (its geometry posed by forward kinematics, padded 3 cm); grid the rest at
+  1 cm on the table plane and split into connected blobs. Each blob is one object: height from the
+  95th percentile of point heights, footprint (centre, size, yaw) from the top-face points.
+  Detections are fused across frames in the odometry frame; an object is reported after 3 frames.
+* *Cubes* (`src/hexfellow_deploy/wiping/obstacles.py`): the existing 5 cm, 0.15 kg free cube
+  (`src/hexfellow_deploy/sim/assets/objects/cube/cube.xml`, the one `configs/scenes/cube_on_table.yaml`
+  uses), added once per cube. Cubes can be pushed or picked up; a wiping hand will push them.
+* *Camera window* (`src/hexfellow_deploy/sim/head_camera_window.py`): runs as its own process,
+  because under `mjpython` only the main thread may open windows and the project uses
+  headless OpenCV. The sensing camera renders at exposure 0.5: the scene's lights clip the white
+  marker borders, which made markers look farther away and put the table about 5 cm off.
+
+**Results in sim** (headless, robot backing off 0.5-0.7 m; measured on Linux, not yet on a Mac):
+
+| | Error vs the simulated table or cubes |
+|---|---|
+| Table position / yaw | 9-11 mm / under 0.1° |
+| Table height | -3 to -4 mm |
+| Table length / width | -3 to 0 mm / +13 to +17 mm |
+| Cubes, perfect depth | 5 of 5 found, no false detections, 2-4 mm |
+| Cubes, `--depth-noise 0.005` | 5 of 5 found, no false detections, 8-12 mm; length over-estimated by 1-2 cm |
+
+**Limits.** At 640x360 the head camera cannot resolve the 10 cm markers, so sensing renders at
+1920x1080. Cubes touching each other merge into one object; anything within 3 cm of the robot is
+removed with it; a cube hidden from the camera is kept only if it was seen earlier. The depth
+noise model is per pixel; real stereo error is patchier, so expect worse on hardware. The sensed
+table is written out but not yet passed to `--wipe` (the "pass the sensed table description to the
+keep-out and path" task in `PROJECT_PLAN.md`).
 
 ## 1. Robot model (URDF)
 
