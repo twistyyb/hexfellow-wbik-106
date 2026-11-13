@@ -36,17 +36,16 @@ def wrap(angle):
     return np.arctan2(np.sin(angle), np.cos(angle))
 
 
-def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None, adjust=None):
+def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None,
+        baseline=None, baseline_settings=None):
     """Runs one trajectory to the end (or the first fault). Returns (result dict, trace dict).
-    adjust: optional playback -> playback, e.g. to replace the trajectory or base reference."""
+    baseline: replay a wiping lap as 'drive-stop-wipe' or 'base-locked' (see mik.load_playback)."""
     options = mik.trajectory_options(source, **(overrides or {}))[1]
     make_adapter, plant, dt = mik.build(Path(tempfile.mkdtemp()), mik.WHOLE_BODY_PROFILE, 'nominal', True,
                                         odometry, table, keepout_margin=None if table is None else keepout_margin,
                                         arm_velocity_limit=options.arm_speed_cap_rad_s)
     loop = mik.Loop(make_adapter, plant, dt, whole_body=True)
-    playback = mik.load_playback(loop, source, table, **(overrides or {}))
-    if adjust is not None:
-        playback = adjust(playback)
+    playback = mik.load_playback(loop, source, table, baseline, baseline_settings, **(overrides or {}))
     keepout = loop.adapter.core._base_keepout
     coverage = None
     if table is not None:
@@ -54,7 +53,7 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         coverage = Coverage(table)
     trace = {k: [] for k in ('t', 'base', 'reference', 'target_right', 'hand_right', 'target_left', 'hand_left',
                              'error_right_mm', 'error_left_mm', 'error_right_deg', 'clearance', 'horizon_s',
-                             'left_joints')}
+                             'left_joints', 'parked')}
     began = time.perf_counter()
     steps = int((playback.trajectory.duration + settle_s) / dt)
     for _ in range(steps):
@@ -78,6 +77,7 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         trace['clearance'].append(keepout.clearance(base[:2]) if keepout is not None else np.nan)
         trace['horizon_s'].append(getattr(loop.adapter.base_estimate, 'last_horizon_s', 0.))
         trace['left_joints'].append([plant.read()['joint_positions'][n] for n in LEFT])
+        trace['parked'].append(bool(getattr(playback, 'wiping', lambda _: False)(t)))
         if coverage is not None:
             coverage.update(trace['hand_right'][-1])
     final = loop.errors()

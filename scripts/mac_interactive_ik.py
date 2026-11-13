@@ -481,15 +481,28 @@ def trajectory_options(source, **overrides):
     return document, FollowOptions.from_dict(document.get('options')).updated(**overrides)
 
 
-def load_playback(loop, source, table=None, **overrides):
+def load_playback(loop, source, table=None, baseline=None, baseline_settings=None, **overrides):
     """source: a trajectory YAML path or an already parsed document. overrides: FollowOptions fields
     (None leaves the file's value). With base_reference on, wiping laps use Eva's recommended base
-    trajectory and other trajectories one computed from the hand path."""
+    trajectory and other trajectories one computed from the hand path. baseline: 'drive-stop-wipe' or
+    'base-locked' replays a wiping lap with the base parked while the hand wipes (wiping/baselines.py)."""
     from hexfellow_deploy.trajectory import trajectory_from_spec
     document, options = trajectory_options(source, **overrides)
+    keepout = loop.adapter.core._base_keepout
+    if baseline is not None:
+        from hexfellow_deploy.wiping import baselines
+        from hexfellow_deploy.wiping.table import TABLE_CONFIG
+        settings = baseline_settings or baselines.BaselineSettings()
+        document = baselines.baseline_document(baseline, document, table or TABLE_CONFIG, settings)
+        trajectory, reference, wiping = baselines.baseline(
+            baseline, trajectory_from_spec(document, dict(loop.targets), table), planar_pose(loop.plant.data),
+            keepout, baselines.lap_parameters(document), settings)
+        options = options.updated(base_reference_cost=settings.lock_cost, base_reference_yaw_cost=settings.lock_cost / 2)
+        playback = TrajectoryPlayback(loop, trajectory, options, reference, f"{document.get('name', 'wipe')}_{baseline}")
+        playback.wiping = wiping
+        return playback
     trajectory = trajectory_from_spec(document, dict(loop.targets), table)
     reference = None
-    keepout = loop.adapter.core._base_keepout
     if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
         from hexfellow_deploy.wiping.base_reference import base_reference
         reference = base_reference(trajectory, planar_pose(loop.plant.data), keepout)
@@ -1081,6 +1094,8 @@ def main():
     parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off, for comparison')
     parser.add_argument('--trajectory', type=Path, default=None, metavar='FILE',
                         help='play a hand trajectory from a YAML file (needs --whole-body); see docs/TRAJECTORIES.md')
+    parser.add_argument('--baseline', choices=['drive-stop-wipe', 'base-locked'], default=None,
+                        help='replay the wiping lap with the base parked while the hand wipes (with --wipe or a wipe_lap --trajectory)')
     add_option_arguments(parser)
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
@@ -1131,6 +1146,8 @@ def main():
         parser.error('--wipe needs --whole-body and --table')
     if args.trajectory and not args.whole_body:
         parser.error('--trajectory needs --whole-body')
+    if args.baseline and not (args.wipe or args.trajectory):
+        parser.error('--baseline needs --wipe or a wipe_lap --trajectory')
     if args.trajectory and args.wipe:
         parser.error('use either --trajectory or --wipe')
     if args.head_camera and args.headless is not None:
@@ -1197,7 +1214,7 @@ def main():
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
             if source is not None:
-                playback = load_playback(loop, source, args.table, **option_overrides(args))
+                playback = load_playback(loop, source, args.table, args.baseline, **option_overrides(args))
                 print(f'Trajectory {playback.name}: {playback.trajectory.duration:.0f} s; '
                       f'options {playback.options.describe()}; '
                       f'base reference {"on" if playback.reference is not None else "off"}', flush=True)

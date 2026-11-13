@@ -102,10 +102,13 @@ covered green, with the percentage on screen. `--speed` plays back faster than r
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table                       # drag targets next to the table
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3      # zigzag lap
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe circles --sides 3
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --trajectory configs/trajectories/wipe_lap.yaml --baseline drive-stop-wipe --speed 3
 .venv/bin/python scripts/wipe_reach.py --tilt-deg 30                                        # reach in from the table edge
+.venv/bin/python scripts/wipe_benchmark.py --sides 4                                        # whole-body vs both baselines
 ```
-`--sides 1-4` sets how many sides to wipe; the full lap (4) currently faults at the third corner
-(see `PROJECT_PLAN.md`).
+`--sides 1-4` sets how many sides to wipe. `--baseline drive-stop-wipe` or `base-locked` replays the lap with
+the base parked while the hand wipes. `wipe_benchmark.py` runs whole-body and both baselines headless
+(`--whole-body`, `--drive-stop-wipe`, `--base-locked` to pick) and prints the metrics table.
 
 The head camera view, ArUco table sensing and cubes on the table are in
 [Head camera, table sensing and objects](#head-camera-table-sensing-and-objects-simulation) below.

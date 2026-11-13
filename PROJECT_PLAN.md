@@ -171,7 +171,7 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
 - [ ] One script that runs sensing, keep-out, path and IK end to end
 - [ ] Log the evaluation metrics above for every run
-- [x] Baselines on the same table: base locked, and drive-stop-wipe. `scripts/wipe_benchmark.py` runs each (`--whole-body`, `--drive-stop-wipe`, `--base-locked`; all three by default). Full lap: whole-body 357 s, 98.5% coverage, 1.8 mm RMS; drive-stop-wipe 431 s, 98.3%, 3.7 mm RMS; base locked 6.8% coverage. With the base parked, the arm hits wrist limits on stations longer than about 0.18 m
+- [x] Baselines on the same table: base locked, and drive-stop-wipe (`wiping/baselines.py`; `--baseline` in the viewer). `scripts/wipe_benchmark.py` runs each (`--whole-body`, `--drive-stop-wipe`, `--base-locked`; all three by default). Full lap: whole-body 357 s, 98.5% coverage, 1.8 mm RMS; drive-stop-wipe 451 s, 98.3%, 3.4 mm RMS; base locked one 0.18 m station, 6.6%. With the base parked, the arm hits wrist limits on stations longer than about 0.18 m
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe
