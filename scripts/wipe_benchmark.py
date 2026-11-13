@@ -11,6 +11,9 @@ base-locked: the base parks once, in the middle of the first side, and the hand 
 The base is held by a stiff base reference, not a hard lock; base_moved_while_wiping_m shows how still it stays.
 Output: runs/benchmark_<time>/<mode>/ (result.json, trace.npz, plot.png) and summary.json.
 """
+import os
+for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+    os.environ.setdefault(_name, '1')
 import argparse
 import importlib.util
 import json
