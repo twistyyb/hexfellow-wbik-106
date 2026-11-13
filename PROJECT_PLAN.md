@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-07. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-12. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -131,25 +131,25 @@ These four run in parallel from the nominal table values.
 **Week 1 task 1: base keep-out and recommended base trajectory** (Eva)
 To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
 
-- [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
+- [x] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle. A braking-distance limit on closing speed toward the nearest edge (`wiping/keepout.py`, `docs/BASE_REFERENCE.md`)
 - [x] Recommended base trajectory around the table, followed as a soft reference
 - [ ] Test in an interactive viewer: drag targets across the table, out of reach and around corners
 - [ ] Report the minimum base-to-table distance, a short video of a corner, and what breaks
 - [x] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner. Cause: the sim scene capped base yaw at ±180° and 0.25 rad/s; `--whole-body` now matches the IK (±360°, 0.5 rad/s), and the full lap runs without a fault
-- [ ] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner
+- [x] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner. Full lap with the keep-out: the base stays at least 51 mm from the table
 
 **Week 1 task 2: wiping path** (Liam)
-- [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
+- [x] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists (`wiping/path.py`; twists by numerical differentiation in `trajectory/`)
 - [x] Check reach: how far in from the table edge the hand reaches, pointing down at surface height, with the lift locked and the base outside the keep-out
-- [ ] Coverage score in sim: fraction of the tabletop the pad passed over
-- [ ] Run along one long side; report peak and final hand error and coverage
+- [x] Coverage score in sim: fraction of the tabletop the pad passed over
+- [x] Run along one long side; report peak and final hand error and coverage
 
 **Week 1 task 3: table pose from ArUco** (Varun)
-- [ ] Build the shared sim table scene with ArUco markers on its corners
-- [ ] Render the head camera (`policy_rgb`), detect the markers, and convert the table pose to the robot frame
+- [x] Build the shared sim table scene with ArUco markers on its corners
+- [x] Render the head camera (`policy_rgb`), detect the markers, and convert the table pose to the robot frame (`wiping/table_sensing.py`, `--sense-table`)
 - [ ] Check what the head and wrist camera calibrations are good for
 - [ ] Report pose and height error from several robot positions, and which markers stay visible as the robot moves
-- [ ] If time: detect the cube on the table
+- [x] If time: detect the cube on the table (`wiping/object_detection.py`, `--detect-objects`)
 
 **Week 1 task 4: whole-body IK follows a general trajectory** (Bryan)
 - [x] Track time-parameterized hand trajectories (pose plus velocity) smoothly: `trajectory/` module, YAML segments, `--trajectory` in the viewer, `scripts/run_trajectory.py` (`docs/TRAJECTORIES.md`)
@@ -171,7 +171,7 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
 - [ ] One script that runs sensing, keep-out, path and IK end to end
 - [ ] Log the evaluation metrics above for every run
-- [ ] Baselines on the same table: base locked, and drive-stop-wipe
+- [x] Baselines on the same table: base locked, and drive-stop-wipe. `scripts/wipe_benchmark.py` runs each (`--whole-body`, `--drive-stop-wipe`, `--base-locked`; all three by default). Full lap: whole-body 357 s, 98.5% coverage, 1.8 mm RMS; drive-stop-wipe 431 s, 98.3%, 3.7 mm RMS; base locked 6.8% coverage. With the base parked, the arm hits wrist limits on stations longer than about 0.18 m
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe

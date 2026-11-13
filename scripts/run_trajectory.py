@@ -36,14 +36,17 @@ def wrap(angle):
     return np.arctan2(np.sin(angle), np.cos(angle))
 
 
-def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None):
-    """Runs one trajectory to the end (or the first fault). Returns (result dict, trace dict)."""
+def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None, adjust=None):
+    """Runs one trajectory to the end (or the first fault). Returns (result dict, trace dict).
+    adjust: optional playback -> playback, e.g. to replace the trajectory or base reference."""
     options = mik.trajectory_options(source, **(overrides or {}))[1]
     make_adapter, plant, dt = mik.build(Path(tempfile.mkdtemp()), mik.WHOLE_BODY_PROFILE, 'nominal', True,
                                         odometry, table, keepout_margin=None if table is None else keepout_margin,
                                         arm_velocity_limit=options.arm_speed_cap_rad_s)
     loop = mik.Loop(make_adapter, plant, dt, whole_body=True)
     playback = mik.load_playback(loop, source, table, **(overrides or {}))
+    if adjust is not None:
+        playback = adjust(playback)
     keepout = loop.adapter.core._base_keepout
     coverage = None
     if table is not None:
