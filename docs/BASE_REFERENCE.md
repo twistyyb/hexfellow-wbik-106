@@ -50,7 +50,7 @@ Labels follow `docs/KNOWN_ISSUES.md`: [ran] executed and observed, [code] read i
 - **What stays in charge.** Hard limits, the keep-out included, still apply.
 
 ### Simulator fix: `scripts/mac_interactive_ik.py`
-With `--whole-body`, the scene's base yaw range is widened to ±360°, and its yaw speed is raised from 0.25 rad/s to the IK's limit (0.5 rad/s). The shared scene YAML and the fixed-base benchmark are unchanged.
+With `--whole-body`, the scene's base x range is widened to ±9 m (it started at -1 m), and its yaw range to ±360°, and its yaw speed is raised from 0.25 rad/s to the IK's limit (0.5 rad/s). The shared scene YAML and the fixed-base benchmark are unchanged.
 
 ### Tools and options
 ```bash
@@ -72,6 +72,52 @@ With `--whole-body`, the scene's base yaw range is widened to ±360°, and its y
 - **`tests/test_whole_body.py`:**
   - the IK stops the base short of the table, and without the keep-out the base drives into it
   - the base follows a soft reference while the hands hold still
+
+## Planning from the sensed table and the robot's position
+Sim only. Nothing here has run on the robot.
+
+- **The table comes from sensing.** `--sense-table --wipe` (viewer) or `run_trajectory.py --sense-table` (headless) first backs the robot off and senses the table from its ArUco markers (Varun's `wiping/table_sensing.py`). Then, from `sensed_table.yaml`:
+  - the keep-out moves to the sensed table (`plan_around_table()` in `mac_interactive_ik.py` restarts the controller with it)
+  - the wiping lap and the recommended base trajectory are built from the sensed pose, size and height
+  - metrics (coverage, clearance, hand error) are still scored against the simulated table
+- **The robot's position.** All three start from the base's odometry pose, never simulator truth:
+  - `wipe_lap(..., base_xy_yaw=...)` starts on the side the base is outside of (`facing_side()`), not always the table's -x side, and turns the hands during the lead-in by the base's heading relative to that side.
+  - `base_reference` starts at that pose.
+  - With the base square in front of the near side (the nominal start), the lap is unchanged. A test checks this.
+- **Lead-in fix.** The reference used to blend toward a target that was itself still moving with the hand, so the base covered about a² of the way while the hand covered a. From the nominal start nobody noticed. After a 0.85 m back-off the base trailed the hand by up to about 0.25 m and the arm ran out of reach. The base now blends straight to its first-stroke pose with the hand's timing.
+- **Left arm.** `--wipe` now holds the left arm still relative to the base (`idle_arm: hold_in_base`, as `configs/trajectories/wipe_lap.yaml` already did). `wipe_lap`'s left target keeps the hand's starting depth, which puts it behind the base whenever the robot starts away from the first side.
+
+### Results (one long side, zigzag, keep-out and reference on) [ran]
+| Table, start | Sensing error | Fault | Coverage | Right hand peak / RMS | Base path | Closest to the keep-out line of the true table (margin 50 mm) |
+|---|---|---|---|---|---|---|
+| Nominal, no sensing | | none | 60.2% | 14 / 5.8 mm | 3.6 m | 20 mm |
+| Nominal, sensed, 0.7 m back-off | 10.5 mm, 0.03°, 3.7 mm height | none | 61.1% | 20 / 7.6 mm | 4.2 m | 10 mm |
+| Turned 90° to the robot's left, no sensing | | none | 59.6% | 33 / 8.1 mm | 3.6 m | 10 mm |
+| Shifted and turned 20°, sensed, 0.5 m back-off | 11.4 mm, 0.06°, 3.3 mm height | none | 60.9% | 19 / 7.3 mm | 4.3 m | 10 mm |
+| Shifted and turned 20°, sensed, 0.7 m back-off | 17.1 mm, 0.57°, 5.2 mm height | right wrist (joint 6) speed at the first stroke | 0.6% | | | |
+
+Full laps (4 sides, about 200 s), same cases; top views in `docs/media/wipe_plan_top_views.png` and, for table sizes, `docs/media/wipe_plan_table_sizes.png`:
+
+| Table, start | Fault | Coverage | Right hand peak / RMS | Base path |
+|---|---|---|---|---|
+| Nominal, no sensing | none | 98.5% | 28 / 7.1 mm | 10.7 m |
+| Nominal, sensed, 0.7 m back-off | none | 98.2% | 32 / 9.8 mm | 11.7 m |
+| Turned 90° to the robot's left, no sensing | none | 98.5% | 28 / 7.2 mm | 10.8 m |
+| Shifted and turned 20°, sensed, 0.5 m back-off | none | 98.4% | 31 / 8.4 mm | 11.5 m |
+| 1 × 1 m, no sensing | none | 85.1% | 28 / 8.9 mm | 9.0 m |
+| 1 × 1 m, sensed (height 8 mm low) | first-stroke fault | 0.4% | | |
+| 0.9 × 2.4 m, sensed | none | 75.0% | 20 / 6.6 mm | 13.6 m |
+| Shifted and turned 20°, sensed, 0.7 m back-off | same first-stroke fault | 0.6% | | |
+
+The 90° lap first stuck at x = -1.0 m: the scene's `base_bounds.x_m` starts there. `--whole-body` now widens it to ±9 m, like the yaw range.
+
+These are single runs; the sensed nominal one-side run repeated identically. Before the lead-in and left-arm fixes, the sensed nominal run faulted with up to 166 mm of left-hand error, and the 90° case reached only 20% coverage.
+
+### What still breaks
+- **A table sensed more than about 4 mm too low.** The first stroke then faults on the right wrist (joint 6 can't brake in time). Across 12 sensed runs this split cleanly: −2.2 to −4.0 mm, all 7 clean; −4.9 to −9.4 mm, all 5 faulted. On the 1 × 1 m table, planning around the true table from the same backed-off start was clean. So was keeping the sensed pose and size but using the true height; only the sensed height faulted. Back-off distance only seemed to matter (0.6–0.7 m faulting on the skewed table) because each back-off senses a slightly different height. Sensing always read low here, by 2–9 mm. Fix the bias in sensing, or make the first strokes tolerate a few mm of height error (e.g. ramp the stroke in).
+- **Table size is only partly sensed on long tables.** On 0.9 × 2.4 m, the head camera accepted only the two markers at one end, so the depth was measured but the 2.4 m width came from the description. That run used the true width, so it didn't show.
+- **The lap direction is fixed.** It always goes the same way round, starting at the right-hand end of the side the robot faces, so a robot near the left end first drives the length of the side.
+- **Odometry frame only.** The sensed table is fixed once planned. Drift isn't corrected, and re-anchoring to markers is a later task.
 
 ## Results (full zigzag lap, 4 sides, 193 s, keep-out on) [ran]
 | | IK alone | With reference |

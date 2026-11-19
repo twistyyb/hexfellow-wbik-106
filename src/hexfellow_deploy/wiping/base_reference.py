@@ -41,7 +41,7 @@ def base_reference(pose, start_xy_yaw, keepout=None, settings=BaseReferenceSetti
     start_xy_yaw: the base pose when the lap starts; the lead-in blends from it to the first reference
     with the same timing as the hands. keepout: a TableKeepOut, or None.
     """
-    if not callable(getattr(pose, "stroke_frame", None)):
+    if not callable(getattr(pose, "stroke_frame", None)) or not hasattr(pose, "lead_in_s"):
         raise ValueError("Base reference needs a wipe_lap pose with stroke_frame()")
     start = np.asarray(start_xy_yaw, dtype=float)
     if start.shape != (3,) or not np.all(np.isfinite(start)):
@@ -79,12 +79,15 @@ def base_reference(pose, start_xy_yaw, keepout=None, settings=BaseReferenceSetti
                 xy = xy + short * keepout.normal(xy)
         return np.r_[xy, yaw0 + turn + settings.yaw_offset_rad], frame["lead"]
 
+    first_pose = in_stroke_frame(pose.lead_in_s)[0]
+
     def reference(t):
         target, lead = in_stroke_frame(t)
         if lead >= 1.:
             return target
-        # Lead-in: the hands move from their start with smooth(t); lead is that blend, so the base matches.
-        a = lead
+        # Lead-in: the hands move from their start to the first stroke with smooth(t), and lead is that blend.
+        # The base blends the same way to its first-stroke pose, so it keeps up when it starts far away.
+        target, a = first_pose, lead
         yaw = start[2] + a * np.arctan2(np.sin(target[2] - start[2]), np.cos(target[2] - start[2]))
         xy = start[:2] + a * (target[:2] - start[:2])
         if keepout is not None:

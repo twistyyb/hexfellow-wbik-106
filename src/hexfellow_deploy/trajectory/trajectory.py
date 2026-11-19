@@ -270,10 +270,11 @@ class FunctionTrajectory(Trajectory):
         return samples
 
 
-def trajectory_from_spec(spec, start, table_path=None):
+def trajectory_from_spec(spec, start, table_path=None, base_xy_yaw=None):
     """Build a trajectory from a parsed YAML document. start: {side: (position, rotation)}.
 
     Either 'hands' (segments) or 'source: wipe_lap' with optional 'wipe_lap:' keyword arguments.
+    base_xy_yaw: the base's odometry pose, so a wiping lap starts on the table side the robot faces.
     """
     source = spec.get("source", "segments")
     if source == "segments":
@@ -281,7 +282,8 @@ def trajectory_from_spec(spec, start, table_path=None):
     if source == "wipe_lap":
         from ..wiping.path import wipe_lap
         from ..wiping.table import TABLE_CONFIG
-        pose, duration = wipe_lap(dict(start), table_path or TABLE_CONFIG, **spec.get("wipe_lap", {}))
+        pose, duration = wipe_lap(dict(start), table_path or TABLE_CONFIG, base_xy_yaw=base_xy_yaw,
+                                  **spec.get("wipe_lap", {}))
         return FunctionTrajectory(pose, duration)
     raise ValueError(f"Unknown trajectory source {source!r}; use 'segments' or 'wipe_lap'")
 

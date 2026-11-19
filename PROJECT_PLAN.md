@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-07. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-18. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -166,7 +166,10 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Message the robot owners: access dates and gantry, whether the robot and camera calibrations match the repo, base limits with the arms on
 
 ### 3. Integration in sim
-- [ ] Pass the sensed table description to the keep-out and path automatically
+- [x] Pass the sensed table description to the keep-out and path automatically: `--sense-table --wipe`, and `run_trajectory.py --sense-table` headless; the lap starts on the side the robot faces (`docs/BASE_REFERENCE.md`)
+- [ ] Fix the first-stroke fault when the table is sensed more than about 4 mm too low (right wrist); sensing reads 2-9 mm low in sim (`docs/BASE_REFERENCE.md`)
+- [ ] Sense the full size of long tables: on 0.9 x 2.4 m only the markers at one end were used
+- [ ] Experiment (Eva): let part of the base go under the table, as long as the robot's body clears the table's side and the base clears the legs
 - [ ] Follow the full wipe path with the keep-out and base reference active; fix the parts the solver can't follow
 - [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
 - [ ] One script that runs sensing, keep-out, path and IK end to end

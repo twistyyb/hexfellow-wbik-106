@@ -159,7 +159,7 @@ runs use `python`.
 | `--head-camera` | viewer | Second window with the head camera (`policy_rgb`, calibrated ZED intrinsics, 640x360). With `--table`, ArUco markers are outlined. |
 | `--head-camera-fps HZ` | | Camera window frame rate (default 30); also used by `--sense-table` |
 | `--head-camera-scale X` | | Initial window size as a multiple of 640x360 (default 2) |
-| `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. Not combinable with `--wipe` or `--head-camera` (it opens its own camera window). |
+| `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. With `--wipe` or `--trajectory` it then plans around the sensed table (see `docs/BASE_REFERENCE.md`). Not combinable with `--head-camera` (it opens its own camera window). |
 | `--sense-backoff M` | `--sense-table` | How far the robot backs away to see all four corners (default 0.7 m) |
 | `--sense-rate HZ` | `--sense-table` | Sensing frames per second (default 5) |
 | `--cubes N` | `--table` | N cubes at random, clear of the edges, the markers and each other |
@@ -224,9 +224,12 @@ estimate and its error on screen.
 **Limits.** At 640x360 the head camera cannot resolve the 10 cm markers, so sensing renders at
 1920x1080. Cubes touching each other merge into one object; anything within 3 cm of the robot is
 removed with it; a cube hidden from the camera is kept only if it was seen earlier. The depth
-noise model is per pixel; real stereo error is patchier, so expect worse on hardware. The sensed
-table is written out but not yet passed to `--wipe` (the "pass the sensed table description to the
-keep-out and path" task in `PROJECT_PLAN.md`).
+noise model is per pixel; real stereo error is patchier, so expect worse on hardware.
+
+**Sense, then wipe.** `--sense-table --wipe` plans the keep-out, the wiping lap and the recommended
+base trajectory from `sensed_table.yaml` once sensing is done; headless, use
+`scripts/run_trajectory.py --wipe zigzag --table --sense-table`. Details and results are in
+`docs/BASE_REFERENCE.md`.
 
 ## 1. Robot model (URDF)
 
