@@ -167,9 +167,9 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 
 ### 3. Integration in sim
 - [x] Pass the sensed table description to the keep-out and path automatically: `--sense-table --wipe`, and `run_trajectory.py --sense-table` headless; the lap starts on the side the robot faces (`docs/BASE_REFERENCE.md`)
-- [ ] Fix the first-stroke fault when the table is sensed more than about 4 mm too low (right wrist); sensing reads 2-9 mm low in sim (`docs/BASE_REFERENCE.md`)
+- [ ] Fix the first-stroke fault when the table is sensed more than about 4 mm too low: the tilted gripper jaws touch the tabletop; 5 cm clearance removes it in sim. Sensing reads 2-9 mm low (`docs/BASE_REFERENCE.md`)
 - [ ] Sense the full size of long tables: on 0.9 x 2.4 m only the markers at one end were used
-- [ ] Experiment (Eva): let part of the base go under the table, as long as the robot's body clears the table's side and the base clears the legs
+- [x] Experiment (Eva): let part of the base go under the table, as long as the robot's body clears the table's side and the base clears the legs. In sim: the band reaches 0.35 m in instead of 0.28 m, and a 0.9 m deep table goes from 74% to 86% coverage; needs measured legs and robot geometry before hardware (`docs/BASE_REFERENCE.md`)
 - [ ] Follow the full wipe path with the keep-out and base reference active; fix the parts the solver can't follow
 - [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
 - [ ] One script that runs sensing, keep-out, path and IK end to end

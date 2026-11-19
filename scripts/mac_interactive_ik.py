@@ -126,9 +126,11 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 # --------------------------------------------------------------------------- setup
 def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
-          keepout_margin=None, arm_velocity_limit=None, cubes=()):
+          keepout_margin=None, arm_velocity_limit=None, cubes=(), under_table=False):
     """keepout_margin: with whole_body and a table, the IK keeps the base outside the table inflated by
-    the base footprint radius plus this margin (m); None turns the keep-out off."""
+    the base footprint radius plus this margin (m); None turns the keep-out off. under_table: let the chassis
+    go under the tabletop; only the column (what is at tabletop height) stays out, and the chassis keeps
+    clear of the legs."""
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -177,19 +179,27 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     plant.acquire()
     mujoco.mj_forward(plant.model, plant.data)
     if whole_body and table and keepout_margin is not None:
-        from hexfellow_deploy.wiping.footprint import base_footprint_radius
-        from hexfellow_deploy.wiping.keepout import TableKeepOut
+        from hexfellow_deploy.wiping.footprint import base_footprint_radius, base_radius_between
+        from hexfellow_deploy.wiping.keepout import TableKeepOut, UnderTableKeepOut
+        from hexfellow_deploy.wiping.table import TOP_THICKNESS_M
         # Robot geometry and the nominal table description; no simulator pose truth.
         surface = yaml.safe_load(Path(table).read_text())['table']['surface_height_m']
-        radius = base_footprint_radius(plant.model, plant.data, surface, planar_pose(plant.data)[:2])
+        origin = planar_pose(plant.data)[:2]
+        radius = base_footprint_radius(plant.model, plant.data, surface, origin)
+        column = base_radius_between(plant.model, plant.data, surface - TOP_THICKNESS_M - .02, surface + .02, origin)
 
         def plan_keepout(table_path):
             """Keep the base out of this table description, nominal or sensed, from the next adapter on."""
-            planning['keepout'] = TableKeepOut.from_config(radius, keepout_margin, path=table_path)
+            planning['keepout'] = (UnderTableKeepOut.from_config(column, radius, keepout_margin, path=table_path)
+                                   if under_table else TableKeepOut.from_config(radius, keepout_margin, path=table_path))
             return planning['keepout']
         plan_keepout(table)
         make_adapter.plan_keepout = plan_keepout
-        print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
+        if under_table:
+            print(f'Base keep-out under the table: column radius {column:.3f} m off the table, chassis radius '
+                  f'{radius:.3f} m off the legs, margin {keepout_margin:.3f} m', flush=True)
+        else:
+            print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
     return make_adapter, plant, dt
 
 
@@ -497,7 +507,8 @@ def trajectory_options(source, **overrides):
 
 
 def load_playback(loop, source, table=None, **overrides):
-    """source: a trajectory YAML path or an already parsed document. table: the table description to plan
+    """source: a trajectory YAML path or an already parsed document; for a wiping lap, its optional
+    base_reference: section sets BaseReferenceSettings (e.g. behind_m). table: the table description to plan
     around, nominal or sensed. overrides: FollowOptions fields (None leaves the file's value). With
     base_reference on, wiping laps use Eva's recommended base trajectory and other trajectories one
     computed from the hand path. Both start from the base's odometry pose, never simulator truth."""
@@ -508,8 +519,8 @@ def load_playback(loop, source, table=None, **overrides):
     reference = None
     keepout = loop.adapter.core._base_keepout
     if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
-        from hexfellow_deploy.wiping.base_reference import base_reference
-        reference = base_reference(trajectory, base, keepout)
+        from hexfellow_deploy.wiping.base_reference import BaseReferenceSettings, base_reference
+        reference = base_reference(trajectory, base, keepout, BaseReferenceSettings(**document.get('base_reference', {})))
     elif options.base_reference:
         from hexfellow_deploy.trajectory.base_reference import auto_base_reference
         reference = auto_base_reference(trajectory, base, window_s=options.base_reference_window_s,

@@ -32,7 +32,6 @@ mik = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mik)
 from hexfellow_deploy.robot.joints import LEFT  # noqa: E402
 from hexfellow_deploy.sim.odometry import OdometrySettings  # noqa: E402
-from hexfellow_deploy.wiping.keepout import TableKeepOut  # noqa: E402
 from hexfellow_deploy.wiping.table import TABLE_CONFIG  # noqa: E402
 
 
@@ -41,14 +40,14 @@ def wrap(angle):
 
 
 def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_margin=.05, overrides=None,
-        sense_output=None, sense_backoff_m=.7):
+        sense_output=None, sense_backoff_m=.7, under_table=False):
     """Runs one trajectory to the end (or the first fault). Returns (result dict, trace dict).
 
     sense_output: a folder; senses the table there first and plans around sensed_table.yaml instead of table."""
     options = mik.trajectory_options(source, **(overrides or {}))[1]
     make_adapter, plant, dt = mik.build(Path(tempfile.mkdtemp()), mik.WHOLE_BODY_PROFILE, 'nominal', True,
                                         odometry, table, keepout_margin=None if table is None else keepout_margin,
-                                        arm_velocity_limit=options.arm_speed_cap_rad_s)
+                                        arm_velocity_limit=options.arm_speed_cap_rad_s, under_table=under_table)
     loop = mik.Loop(make_adapter, plant, dt, whole_body=True)
     plan_table, sensing_error = table, None
     if sense_output is not None:
@@ -65,15 +64,18 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         mik.plan_around_table(loop, plan_table)
     playback = mik.load_playback(loop, source, plan_table, **(overrides or {}))
     planned = loop.adapter.core._base_keepout
-    # Scored against the simulated table with the same footprint and margin as the IK's keep-out.
-    keepout = None if planned is None else TableKeepOut.from_config(planned.radius_m, planned.margin_m, path=table)
+    # Scored against the simulated table with the same kind of keep-out, footprint and margin as the IK's.
+    keepout = None if planned is None else planned.for_table(yaml.safe_load(Path(table).read_text())['table'])
+    table_geoms = {g for g in range(plant.model.ngeom)
+                   if plant.model.body(plant.model.geom_bodyid[g]).name.startswith('entity_wipe_table')}
+    contact_steps, contact_bodies = 0, set()
     coverage = None
     if table is not None:
         from hexfellow_deploy.wiping.coverage import Coverage
         coverage = Coverage(table)
     trace = {k: [] for k in ('t', 'base', 'reference', 'target_right', 'hand_right', 'target_left', 'hand_left',
                              'error_right_mm', 'error_left_mm', 'error_right_deg', 'clearance', 'horizon_s',
-                             'left_joints')}
+                             'left_joints', 'table_contact')}
     began = time.perf_counter()
     steps = int((playback.trajectory.duration + settle_s) / dt)
     for _ in range(steps):
@@ -99,6 +101,12 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         trace['left_joints'].append([plant.read()['joint_positions'][n] for n in LEFT])
         if coverage is not None:
             coverage.update(trace['hand_right'][-1])
+        touching = [c for c in plant.data.contact[:plant.data.ncon] if {c.geom1, c.geom2} & table_geoms
+                    and not {c.geom1, c.geom2} <= table_geoms]
+        contact_steps += bool(touching)
+        trace['table_contact'].append(bool(touching))
+        contact_bodies |= {plant.model.body(plant.model.geom_bodyid[g]).name for c in touching for g in (c.geom1, c.geom2)
+                           if g not in table_geoms}
     final = loop.errors()
     plant.close()
     trace = {k: np.asarray(v) for k, v in trace.items()}
@@ -134,6 +142,8 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         planned_table=str(plan_table) if plan_table is not None else None, sensing_error=sensing_error,
         keepout_radius_m=planned.radius_m if planned is not None else None,
         keepout_margin_m=planned.margin_m if planned is not None else None,
+        keepout_leg_radius_m=planned.legs[0].radius_m if hasattr(planned, 'legs') else None,
+        table_contact_s=round(contact_steps * dt, 2), table_contact_bodies=sorted(contact_bodies),
         coverage_pct=round(100 * coverage.fraction, 1) if coverage is not None else None)
     return result, trace
 
@@ -164,19 +174,23 @@ def base_reference_metrics(trace, playback, dt):
     return out
 
 
-def table_outline(table_path, inflate_m=0.):
-    """Closed outline of a table description's tabletop in the odometry frame, optionally inflated
-    (rounded corners), as an (N, 2) array."""
-    t = yaml.safe_load(Path(table_path).read_text())['table']
-    x0, y0, yaw = t['pose_odometry_xyyaw']
-    half = np.asarray(t['size_m']) / 2
+def rounded_rectangle(center_xy, yaw, size_m, inflate_m=0.):
+    """Closed outline of a rectangle, optionally inflated with rounded corners, as an (N, 2) array."""
+    half = np.asarray(size_m, dtype=float) / 2
     points = []
     for (sx, sy), start in [((1, -1), -np.pi / 2), ((1, 1), 0.), ((-1, 1), np.pi / 2), ((-1, -1), np.pi)]:
         angles = np.linspace(start, start + np.pi / 2, 12 if inflate_m > 0 else 1)
         points += [half * [sx, sy] + inflate_m * np.array([np.cos(a), np.sin(a)]) for a in angles]
     points = np.array(points + points[:1])
     c, s = np.cos(yaw), np.sin(yaw)
-    return points @ np.array([[c, s], [-s, c]]) + [x0, y0]
+    return points @ np.array([[c, s], [-s, c]]) + np.asarray(center_xy)
+
+
+def table_outline(table_path, inflate_m=0.):
+    """Closed outline of a table description's tabletop in the odometry frame, optionally inflated."""
+    t = yaml.safe_load(Path(table_path).read_text())['table']
+    x0, y0, yaw = t['pose_odometry_xyyaw']
+    return rounded_rectangle((x0, y0), yaw, t['size_m'], inflate_m)
 
 
 def top_view(top, trace, result, table=None):
@@ -193,13 +207,25 @@ def top_view(top, trace, result, table=None):
         top.plot(outline[:, 0], outline[:, 1], color='#ea580c', lw=1.2, label='table (sensed, planned around)')
     if planned is not None and radius is not None:
         line = table_outline(planned, radius + result['keepout_margin_m'])
-        top.plot(line[:, 0], line[:, 1], ':', color='#dc2626', lw=1, label='keep-out line (base origin)')
+        label = 'keep-out line (column)' if result.get('keepout_leg_radius_m') else 'keep-out line (base origin)'
+        top.plot(line[:, 0], line[:, 1], ':', color='#dc2626', lw=1, label=label)
+        if result.get('keepout_leg_radius_m') is not None:
+            from hexfellow_deploy.wiping.keepout import UnderTableKeepOut
+            legs = UnderTableKeepOut.from_config(radius, result['keepout_leg_radius_m'], result['keepout_margin_m'],
+                                                 path=planned).legs
+            for i, leg in enumerate(legs):
+                square = rounded_rectangle(leg.center_xy, leg.yaw, leg.size_m)
+                top.fill(square[:, 0], square[:, 1], color='#44403c', label='table legs' if i == 0 else None)
+                ring = rounded_rectangle(leg.center_xy, leg.yaw, leg.size_m, leg.inflation_m)
+                top.plot(ring[:, 0], ring[:, 1], ':', color='#9333ea', lw=.8,
+                         label='leg keep-out (chassis)' if i == 0 else None)
     starts = [(np.zeros(3), '#111827', 'robot at startup')]
     if len(trace['t']) and np.linalg.norm(trace['base'][0, :2]) > .05:
         starts.append((trace['base'][0], '#0891b2', 'robot after sensing'))
     for pose, color, label in starts:
         x, y, a = pose
-        top.add_patch(Circle((x, y), radius or .4, fill=False, ls='--', color=color, lw=1))
+        top.add_patch(Circle((x, y), result.get('keepout_leg_radius_m') or radius or .4, fill=False, ls='--',
+                             color=color, lw=1))
         top.arrow(x, y, .25 * np.cos(a), .25 * np.sin(a), width=.012, color=color, label=label)
     if len(trace['t']):
         top.plot(trace['target_right'][:, 0], trace['target_right'][:, 1], color='#f08c1a', lw=.8, label='right target')
@@ -262,6 +288,8 @@ def main():
     parser.add_argument('--keepout-margin', type=float, default=.05, metavar='M')
     parser.add_argument('--sense-table', action='store_true',
                         help='sense the table from the head camera first, then plan around the sensed table')
+    parser.add_argument('--under-table', action='store_true',
+                        help='let the chassis go under the tabletop: only the column stays off the table, the chassis off the legs')
     parser.add_argument('--sense-backoff', type=float, default=.7, metavar='M',
                         help='with --sense-table, how far the robot backs away to see all four corners')
     parser.add_argument('--settle', type=float, default=2.0, help='hold at the end, s')
@@ -283,7 +311,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     odometry = OdometrySettings(delay_s=args.odom_delay, xy_noise_m=args.odom_xy_noise)
     result, trace = run(source, args.table, args.settle, odometry, args.keepout_margin, mik.option_overrides(args),
-                        sense_output=output if args.sense_table else None, sense_backoff_m=args.sense_backoff)
+                        sense_output=output if args.sense_table else None, sense_backoff_m=args.sense_backoff,
+                        under_table=args.under_table)
     (output / 'result.json').write_text(json.dumps(result, indent=2, default=str))
     np.savez_compressed(output / 'trace.npz', **trace)
     for key, value in result.items():

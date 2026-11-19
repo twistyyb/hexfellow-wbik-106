@@ -7,7 +7,7 @@ import pytest
 from hexfellow_deploy.workspace import activate
 
 WORKSPACE = activate(Path(__file__).resolve().parents[1])
-from hexfellow_deploy.wiping.keepout import TableKeepOut
+from hexfellow_deploy.wiping.keepout import TableKeepOut, UnderTableKeepOut
 
 RADIUS, MARGIN = 0.3, 0.05
 
@@ -139,3 +139,32 @@ def test_footprint_radius_covers_the_back_corners_and_ignores_parts_above_the_ta
         assert reach <= base_footprint_radius(model, data, .75, (0., 0.)) + 1e-9
     with pytest.raises(ValueError):
         base_footprint_radius(model, data, 0., (0., 0.))
+
+
+UNDER = UnderTableKeepOut.from_config(0.255, 0.399, 0.05)   # nominal table: near edge x = 0.6, legs at x 0.65/1.05
+
+
+def test_under_table_the_column_sets_the_distance_along_a_side():
+    # Mid-side, far from the legs: only the column (0.255 m) and the margin keep the base back from the edge.
+    assert UNDER.clearance([0.6 - 0.335, 0.]) == pytest.approx(0.03)
+    assert UNDER.clearance([0.6 - 0.305, 0.]) == pytest.approx(0.)
+    assert TableKeepOut.from_config(0.399, 0.05).clearance([0.6 - 0.335, 0.]) < 0   # today's keep-out forbids it
+
+
+def test_under_table_the_chassis_keeps_clear_of_the_legs():
+    leg = np.array([0.65, -0.95])
+    xy = leg + [-0.3, -0.3]
+    expected = np.linalg.norm([0.3 - 0.025, 0.3 - 0.025]) - 0.399 - 0.05
+    assert UNDER.clearance(xy) == pytest.approx(expected)
+    n, b = UNDER.constraint(xy)
+    assert n @ xy - b == pytest.approx(UNDER.clearance(xy))
+    np.testing.assert_allclose(n, [-1 / np.sqrt(2), -1 / np.sqrt(2)], atol=1e-12)
+
+
+def test_under_table_keep_out_moves_with_another_table():
+    table = {"size_m": [0.9, 2.4], "surface_height_m": 0.75, "pose_odometry_xyyaw": [1.05, 0., np.pi / 2]}
+    moved = UNDER.for_table(table)
+    assert (moved.radius_m, moved.legs[0].radius_m, moved.margin_m) == (0.255, 0.399, 0.05)
+    np.testing.assert_allclose(sorted(tuple(np.round(l.center_xy, 9)) for l in moved.legs),
+                               sorted([(1.05 - 1.15, -0.4), (1.05 - 1.15, 0.4), (1.05 + 1.15, -0.4), (1.05 + 1.15, 0.4)]),
+                               atol=1e-9)

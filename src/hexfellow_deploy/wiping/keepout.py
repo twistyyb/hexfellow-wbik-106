@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .table import TABLE_CONFIG
+from .table import LEG_SIZE_M, TABLE_CONFIG, leg_centers
 
 _EPS = 1e-12
 
@@ -46,6 +46,10 @@ class TableKeepOut:
     @classmethod
     def from_config(cls, radius_m, margin_m=0.0, path=TABLE_CONFIG):
         return cls.from_table(yaml.safe_load(Path(path).read_text())["table"], radius_m, margin_m)
+
+    def for_table(self, table):
+        """The same footprint and margin around another table section."""
+        return TableKeepOut.from_table(table, self.radius_m, self.margin_m)
 
     @property
     def inflation_m(self):
@@ -111,3 +115,57 @@ class TableKeepOut:
         """
         _, closest, normal = self._nearest(xy)
         return normal, float(normal @ closest + self.inflation_m)
+
+
+@dataclass(frozen=True)
+class UnderTableKeepOut:
+    """Lets the low chassis go under the tabletop. ``top`` keeps what is at tabletop height (the column) out of
+    the table; ``legs`` keep the chassis clear of each leg. Same queries as TableKeepOut, answered by whichever
+    is closest, so the IK's half-plane each tick comes from the nearest obstacle."""
+    top: TableKeepOut
+    legs: tuple
+
+    @classmethod
+    def from_table(cls, table, column_radius_m, chassis_radius_m, margin_m=0.0):
+        x, y, yaw = (float(v) for v in table["pose_odometry_xyyaw"])
+        c, s = np.cos(yaw), np.sin(yaw)
+        legs = tuple(TableKeepOut((x + c * lx - s * ly, y + s * lx + c * ly), yaw, (LEG_SIZE_M, LEG_SIZE_M),
+                                  float(chassis_radius_m), float(margin_m)) for lx, ly in leg_centers(table))
+        return cls(TableKeepOut.from_table(table, column_radius_m, margin_m), legs)
+
+    @classmethod
+    def from_config(cls, column_radius_m, chassis_radius_m, margin_m=0.0, path=TABLE_CONFIG):
+        return cls.from_table(yaml.safe_load(Path(path).read_text())["table"], column_radius_m, chassis_radius_m,
+                              margin_m)
+
+    def for_table(self, table):
+        return UnderTableKeepOut.from_table(table, self.top.radius_m, self.legs[0].radius_m, self.top.margin_m)
+
+    @property
+    def radius_m(self):
+        return self.top.radius_m
+
+    @property
+    def margin_m(self):
+        return self.top.margin_m
+
+    def _nearest(self, xy):
+        return min((self.top, *self.legs), key=lambda keepout: keepout.clearance(xy))
+
+    def polygon(self):
+        return self.top.polygon()
+
+    def table_distance(self, xy):
+        return self.top.table_distance(xy)
+
+    def clearance(self, xy):
+        return self._nearest(xy).clearance(xy)
+
+    def closest_point(self, xy):
+        return self._nearest(xy).closest_point(xy)
+
+    def normal(self, xy):
+        return self._nearest(xy).normal(xy)
+
+    def constraint(self, xy):
+        return self._nearest(xy).constraint(xy)

@@ -114,10 +114,83 @@ The 90° lap first stuck at x = -1.0 m: the scene's `base_bounds.x_m` starts the
 These are single runs; the sensed nominal one-side run repeated identically. Before the lead-in and left-arm fixes, the sensed nominal run faulted with up to 166 mm of left-hand error, and the 90° case reached only 20% coverage.
 
 ### What still breaks
-- **A table sensed more than about 4 mm too low.** The first stroke then faults on the right wrist (joint 6 can't brake in time). Across 12 sensed runs this split cleanly: −2.2 to −4.0 mm, all 7 clean; −4.9 to −9.4 mm, all 5 faulted. On the 1 × 1 m table, planning around the true table from the same backed-off start was clean. So was keeping the sensed pose and size but using the true height; only the sensed height faulted. Back-off distance only seemed to matter (0.6–0.7 m faulting on the skewed table) because each back-off senses a slightly different height. Sensing always read low here, by 2–9 mm. Fix the bias in sensing, or make the first strokes tolerate a few mm of height error (e.g. ramp the stroke in).
+- **A table sensed more than about 4 mm too low.** The first stroke then faults on the right wrist (joint 6 can't brake in time). Across 12 sensed runs this split cleanly: −2.2 to −4.0 mm, all 7 clean; −4.9 to −9.4 mm, all 5 faulted. On the 1 × 1 m table, planning around the true table from the same backed-off start was clean. So was keeping the sensed pose and size but using the true height; only the sensed height faulted. Back-off distance only seemed to matter (0.6–0.7 m faulting on the skewed table) because each back-off senses a slightly different height. Sensing always read low here, by 2–9 mm. The mechanism is gripper contact. The 30°-tilted GP80 jaws hang more than 25 mm below the hand point, so with the default 30 mm clearance a few mm of height error puts them on the tabletop. In the 1 × 1 m sensed run they touched for 2.2 s before the fault. Raising `clearance` to 0.05 m removes the contact (see "Going partly under the table"); otherwise fix the sensing bias.
 - **Table size is only partly sensed on long tables.** On 0.9 × 2.4 m, the head camera accepted only the two markers at one end, so the depth was measured but the 2.4 m width came from the description. That run used the true width, so it didn't show.
 - **The lap direction is fixed.** It always goes the same way round, starting at the right-hand end of the side the robot faces, so a robot near the left end first drives the length of the side.
 - **Odometry frame only.** The sensed table is fixed once planned. Drift isn't corrected, and re-anchoring to markers is a later task.
+
+## Going partly under the table
+Sim only, rough: one run per case, nominal posture geometry.
+
+### Geometry (measured on the sim model)
+| Part | Height | Radius covering it at any heading |
+|---|---|---|
+| Wheeled chassis | 0–0.26 m | 0.399 m (today's keep-out footprint) |
+| Torso/lift column | 0.24–0.82 m | 0.255 m |
+| Tabletop slab | 0.72–0.75 m | |
+| Legs | 5 cm squares, centres 5 cm in from each corner | |
+
+- **What has to stay out.** The chassis fits under the tabletop; only the column is at tabletop height. So the column stays off the table edge and the chassis stays off the legs.
+- **The keep-out.** `UnderTableKeepOut` (`wiping/keepout.py`) models exactly that: the table inflated by the column radius plus margin, and each leg inflated by the chassis radius plus margin. Each query uses the nearest of these, so the IK's half-plane each tick comes from the closest obstacle. The column radius comes from `base_radius_between()` over the slab heights, and the legs from `leg_centers()` (`wiping/table.py`), the sim table's layout. The table description doesn't record legs yet.
+- **How close the base gets.** On the sides it can now stand 0.335 m from the edge (0.255 + 0.05 margin + 0.03 reference clearance) instead of 0.479 m, 0.144 m closer.
+- **What that's worth.** With the base still, the hand reaches 0.66 m ahead of the base origin (pad tilted 30°, `wipe_reach.py`), so reach grows centimetre for centimetre.
+
+### How to run it
+```bash
+.venv/bin/python scripts/run_trajectory.py FILE.yaml --table --under-table
+```
+- **The trajectory file:** sets the band and how far the base stands, for example:
+  ```yaml
+  source: wipe_lap
+  wipe_lap: {pattern: zigzag, sides: 4, lead_in_s: 10.0, clearance: 0.05, band: [0.03, 0.35], stroke_period_s: 3.8}
+  base_reference: {behind_m: 0.525}
+  options: {idle_arm: hold_in_base}
+  ```
+- **`base_reference:`** sets `BaseReferenceSettings` per trajectory.
+- **Contacts:** `run_trajectory.py` now reports `table_contact_s` and which robot bodies touched the table.
+- **Not wired in:** the viewer doesn't take `--under-table`.
+
+### Results [ran]
+One long side of the 0.5 × 2.0 m table, pad 5 cm above the surface unless noted:
+
+| Case | Fault | Coverage | Hand peak / RMS | Base path | Gripper on the table |
+|---|---|---|---|---|---|
+| Today, band to 0.28 m, 3 cm clearance | none | 60.2% | 14.3 / 5.8 mm | 3.6 m | 5.9 s |
+| Today, band to 0.28 m | none | 58.4% | 9.4 / 3.8 mm | 3.3 m | 0 s |
+| Under, band to 0.28 m | none | 60.0% | 9.3 / 4.0 mm | 2.9 m | 0 s |
+| Today, band to 0.35 m | none | 60.5% | 48 / 15.9 mm | 5.7 m | 0 s |
+| Under, band to 0.35 m | none | 71.6% | 43 / 9.0 mm | 3.5 m | 0 s |
+| Under, band to 0.42 m | fault at 25 s | | | | 7.3 s |
+
+Full lap on the 0.9 × 2.4 m table (`docs/media/under_table_comparison.png`):
+
+| Case | Fault | Coverage | Time | Hand peak / RMS | Base path |
+|---|---|---|---|---|---|
+| Today, band to 0.28 m | none | 74.4% | 252 s | 23 / 3.8 mm | 12.0 m |
+| Under, band to 0.35 m | none | 85.8% | 308 s | 52 / 9.5 mm | 12.7 m |
+
+Under the table, the base origin came within 0.335 m of the edge (today 0.468 m). The chassis circle went up to 64 mm under the tabletop and stayed 59 mm from the nearest leg. The column stayed 80 mm from the edge.
+
+### What it gives
+- **Reach: about 7 cm more, not 14.** The band can go to 0.35 m in (from 0.28 m) and still be followed. Without going under, the same band leaves the hand short: 60.5% instead of 71.6% on one side, and the base lunges, travelling 5.7 m. At 0.42 m the gripper hits the tabletop and the IK faults, so the arm, not the base, limits reach beyond about 0.35 m.
+- **Deep tables gain coverage:** 74.4% to 85.8% on 0.9 m deep.
+- **About as efficient per minute.** The wider band uses slower strokes (3.8 s instead of 3 s, to keep the hand's speed), so the lap takes 22% longer. Coverage per minute is about the same: 16.7 against 17.7 %/min.
+  - With the same band, standing closer is easier on the arm: 9.3 / 4.0 mm hand error against 14.3 / 5.8 mm at 3 cm clearance, and the base travels 12% less.
+  - The 0.5 m table is already about 98% covered per lap, so it gains nothing in coverage.
+- **Short sides gain nothing on narrow tables.** With legs 0.8 m apart, their keep-outs overlap and the base stays further out than today. The base also wobbles where the keep-out switches between a leg and the edge.
+
+### Gripper contact
+The 30°-tilted GP80 jaws hang more than 25 mm below the hand point, so today's 30 mm clearance leaves only a few mm.
+- **Today's lap:** the jaw touched the tabletop 8% of the time on one side, whenever the hand dipped about 5 mm.
+- **Sensed-too-low faults:** the same contact explains the first-stroke faults on tables sensed too low.
+- **The fix in sim:** 5 cm clearance removed it and improved tracking.
+- **On hardware:** the real pad and its mount will set the right value.
+
+### Before trusting it
+- **Leg positions are assumed.** They use the sim table's layout (a leg at each corner). A real table needs measured legs, and table sensing doesn't find them.
+- **Geometry is from the sim model.** Measure the real column and chassis, and check the cables, bumpers and the lift at its locked height. Check what is under a real table too: crossbars and drawers.
+- **Arm-to-table contact isn't in the IK.** The gripper's clearance above the table is the only protection.
+- **One run per case.** The viewer isn't wired up.
 
 ## Results (full zigzag lap, 4 sides, 193 s, keep-out on) [ran]
 | | IK alone | With reference |
