@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -1103,6 +1103,7 @@ class PinkIKCore:
         self._base_reference: np.ndarray | None = None
         self.base_reference_task: FrameTask | None = None
         self.base_damping_task: WholeBodyDampingTask | None = None
+        self.arm_posture_scale = 1.0
         self.base_anchor_task: FrameTask | None = None
         if self.base_mode == "planar" and config.base_control_enabled:
             self.base_anchor_task = FrameTask(
@@ -2069,9 +2070,7 @@ class PinkIKCore:
         self.lift_damping_task.cost[1:] = (
             self._settling_blend * self.config.settled_arm_damping_cost
         )
-        self.arm_posture_task.cost = np.array(
-            arm_weights,
-        )
+        self.arm_posture_task.cost = self.arm_posture_scale * np.array(arm_weights)
 
 
     def _update_redundancy_allocation(self, targets: Mapping[str, pin.SE3], dt: float) -> None:
@@ -2548,7 +2547,7 @@ class PinkIKCore:
             )
         )
         effective_arm_weights = np.asarray(arm_weights, dtype=float) * posture_activation
-        self.arm_posture_task.cost = effective_arm_weights
+        self.arm_posture_task.cost = self.arm_posture_scale * effective_arm_weights
 
         if allocator.mode != "continuous_v1":
             maximum_tracking_error = max(
@@ -3044,6 +3043,26 @@ class PinkIKCore:
         cost = np.asarray(self.frame_tasks[side].cost, dtype=float).copy()
         cost[5] = roll_cost if free else self.config.orientation_cost
         self.frame_tasks[side].cost = cost
+
+    def set_arm_posture_scale(self, scale: float = 1.0) -> None:
+        """Multiply the arm null-space posture cost, which only moves the arms where it leaves the hands
+        in place (the elbow swivel). Larger keeps the elbows nearer the rest pose."""
+        if not (np.isfinite(scale) and scale >= 0):
+            raise ValueError("Arm posture scale must be finite and non-negative")
+        self.arm_posture_scale = float(scale)
+
+    def set_arm_rest_pose(self, side: str, joints: Sequence[float], blend_s: float = 2.0) -> None:
+        """Replace one arm's rest pose for the null-space posture task, blending to it over blend_s."""
+        names = {"left": LEFT_ARM_JOINTS, "right": RIGHT_ARM_JOINTS}[side]
+        if len(joints) != 7 or not np.all(np.isfinite(joints)):
+            raise ValueError("Arm rest pose needs seven finite joint angles")
+        q = self.nominal_q.copy()
+        for name, value in zip(names, joints):
+            q[self.model.joints[self.model.getJointId(name)].idx_q] = value
+        if np.any(q < self.model.lowerPositionLimit) or np.any(q > self.model.upperPositionLimit):
+            raise ValueError("Arm rest pose is outside the controller's joint limits")
+        self.nominal_q = q
+        self._posture_transition = PostureTransition(self.configuration.q, q, blend_s)
 
     def set_base_damping(self, linear_cost: float = 0.0, yaw_cost: float = 0.0) -> None:
         """Soft cost on base x/y speed and yaw rate, so the base glides instead of chasing

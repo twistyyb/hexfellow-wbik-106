@@ -84,6 +84,8 @@ Set them under `options:` in the file, or override on the command line. Defaults
 | `free_pad_roll` (`--[no-]free-pad-roll`) | off | Lowers the cost on the right pad's rotation about its own axis to `pad_roll_cost` (`PinkIKCore.set_free_tool_roll`) |
 | `pad_roll_cost` (`--pad-roll-cost`) | 0.5 | With `free_pad_roll`; the normal orientation cost is 2.1 |
 | `arm_speed_cap_rad_s` (`--arm-speed-cap`) | adapter's 1.2 | Arm joint speed cap for this trajectory only (the controller is built with it); narrows, never widens, the profile limits |
+| `arm_posture_scale` (`--arm-posture-scale`) | 1 | Multiplies the arms' pull toward their rest pose, acting only where the hands stay put (the elbow swivel) |
+| `right_arm_rest_rad` | profile's | Right arm rest pose (7 joint angles). The profile's has the elbow out past horizontal, so on a lap the elbow flips up on most strokes. `wipe_lap_elbow_down.yaml` sets an elbow-down pose with scale 5: elbow 65-75° from straight down all lap, 240 s, no faults, 98.4% coverage, 14 / 2.4 mm. Fully down is out of reach with a 30° pad tilt: the wrist hits its limits |
 | `delay_compensation` (`--[no-]delay-compensation`) | off | Predicts the base pose over the odometry delay from commanded base velocity (`control/base_estimate.py`) |
 | `assumed_odometry_delay_s` (`--assumed-delay`) | none | With delay compensation, use this delay instead of the reports' timestamps (for hardware) |
 

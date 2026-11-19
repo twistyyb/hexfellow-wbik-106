@@ -442,6 +442,9 @@ class TrajectoryPlayback:
         options = self.options
         adapter.set_base_damping(options.base_damping_linear, options.base_damping_yaw)
         adapter.set_free_pad_roll('right', options.free_pad_roll, options.pad_roll_cost)
+        adapter.set_arm_posture_scale(options.arm_posture_scale)
+        if options.right_arm_rest_rad is not None:
+            adapter.set_arm_rest_pose('right', options.right_arm_rest_rad)
         if options.delay_compensation:
             from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
             adapter.base_estimate = PredictedBaseEstimate(options.assumed_odometry_delay_s)
@@ -529,6 +532,8 @@ def add_option_arguments(parser):
                        help='damp base speed and yaw rate so it glides (0 0 = off)')
     group.add_argument('--arm-speed-cap', type=float, default=None, metavar='RAD_S',
                        help='arm joint speed cap for this trajectory (default 1.2 from the adapter config)')
+    group.add_argument('--arm-posture-scale', type=float, default=None, metavar='X',
+                       help='multiply the pull of the arms toward their rest pose (elbow down); 1 = profile')
     group.add_argument('--delay-compensation', action=argparse.BooleanOptionalAction, default=None,
                        help='predict the base pose over the odometry delay from commanded velocity')
     group.add_argument('--assumed-delay', type=float, default=None, metavar='S',
@@ -549,7 +554,7 @@ def option_overrides(args):
     return dict(feedforward=args.feedforward, free_pad_roll=args.free_pad_roll, pad_roll_cost=args.pad_roll_cost,
                 idle_arm=args.idle_arm,
                 base_damping_linear=damping[0], base_damping_yaw=damping[1],
-                arm_speed_cap_rad_s=args.arm_speed_cap,
+                arm_speed_cap_rad_s=args.arm_speed_cap, arm_posture_scale=args.arm_posture_scale,
                 delay_compensation=args.delay_compensation, assumed_odometry_delay_s=args.assumed_delay,
                 base_reference=args.base_reference, base_reference_cost=reference_costs[0],
                 base_reference_yaw_cost=reference_costs[1], base_reference_window_s=args.reference_window,

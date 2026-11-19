@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location('mac_interactive_ik', ROOT / 'scripts/mac_interactive_ik.py')
 mik = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mik)
-from hexfellow_deploy.robot.joints import LEFT  # noqa: E402
+from hexfellow_deploy.robot.joints import LEFT, RIGHT  # noqa: E402
 from hexfellow_deploy.sim.odometry import OdometrySettings  # noqa: E402
 from hexfellow_deploy.wiping.table import TABLE_CONFIG  # noqa: E402
 
@@ -53,7 +53,7 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         coverage = Coverage(table)
     trace = {k: [] for k in ('t', 'base', 'reference', 'target_right', 'hand_right', 'target_left', 'hand_left',
                              'error_right_mm', 'error_left_mm', 'error_right_deg', 'clearance', 'horizon_s',
-                             'left_joints', 'parked')}
+                             'left_joints', 'right_joints', 'parked')}
     began = time.perf_counter()
     steps = int((playback.trajectory.duration + settle_s) / dt)
     for _ in range(steps):
@@ -76,7 +76,9 @@ def run(source, table=None, settle_s=2.0, odometry=OdometrySettings(), keepout_m
         trace['error_right_deg'].append(errors['right'][1])
         trace['clearance'].append(keepout.clearance(base[:2]) if keepout is not None else np.nan)
         trace['horizon_s'].append(getattr(loop.adapter.base_estimate, 'last_horizon_s', 0.))
-        trace['left_joints'].append([plant.read()['joint_positions'][n] for n in LEFT])
+        joints = plant.read()['joint_positions']
+        trace['left_joints'].append([joints[n] for n in LEFT])
+        trace['right_joints'].append([joints[n] for n in RIGHT])
         trace['parked'].append(bool(getattr(playback, 'wiping', lambda _: False)(t)))
         if coverage is not None:
             coverage.update(trace['hand_right'][-1])

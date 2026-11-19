@@ -187,6 +187,14 @@ class WholeBodyPinkIK(UMIPinkIK):
             raise RuntimeError("Free pad roll needs the pad and IK hand frames to share their z axis")
         self.core.set_free_tool_roll(side, free, roll_cost)
 
+    def set_arm_posture_scale(self, scale=1.):
+        """Scale the pull of both arms toward their rest pose, within the hands' null space."""
+        self.core.set_arm_posture_scale(scale)
+
+    def set_arm_rest_pose(self, side, joints):
+        """Pose the arm is pulled toward where the hand leaves it free (joint angles, rad)."""
+        self.core.set_arm_rest_pose(side, joints)
+
     def set_base_damping(self, linear_cost=0., yaw_cost=0.):
         """Soft cost on base speed and yaw rate so the base glides; both zero turns it off."""
         self.core.set_base_damping(linear_cost, yaw_cost)
