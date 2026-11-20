@@ -455,6 +455,7 @@ class BaseTrail:
 # --------------------------------------------------------------------------- table sensing
 SENSED = np.array([1., .55, .1, 1.], dtype=np.float32)     # orange: what the robot believes
 OBJECT = np.array([1., .1, 1., 1.], dtype=np.float32)      # magenta: objects it believes are on the table
+STALE_OBJECT = np.array([.6, .35, .6, .6], dtype=np.float32)   # dim: not seen for over a second (last known place)
 BOX_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
 
 
@@ -466,7 +467,7 @@ class TableSensing:
     same instant. Only joint encoders and odometry go in; simulator truth is
     used in evaluation() only."""
 
-    def __init__(self, loop, table_path, output, *, visible=True, window_scale=1.5,
+    def __init__(self, loop, table_path, output, *, visible=True, window_scale=.75, window_position=None,
                  render_scale=3., exposure=.5, detect_objects=False, depth_noise=0.):
         from hexfellow_deploy.sim.head_camera_window import HeadCameraWindow
         from hexfellow_deploy.wiping import table_sensing
@@ -489,7 +490,8 @@ class TableSensing:
         self.camera = HeadCameraWindow(loop.plant.scene, table=table_path, scale=window_scale, sense=True,
                                        render_scale=render_scale, exposure=exposure, visible=visible,
                                        on_result=self._on_result, base_body=BASE,
-                                       detect_objects=detect_objects, depth_noise=depth_noise)
+                                       detect_objects=detect_objects, depth_noise=depth_noise,
+                                       position=window_position)
 
     def request(self, wait_s=None):
         """Ask for one frame at the current state; optionally wait for its answer."""
@@ -532,7 +534,10 @@ class TableSensing:
             self.last_seen = self.estimator.add(message['markers'], odom)
             objects = message.get('objects')
             if self.detect_objects and objects is not None:
-                self.tracker.add(objects, odom)
+                camera = message.get('camera_in_base')
+                in_view = None if camera is None else self.od.in_camera_view(
+                    camera['R'], camera['t'], message['k'], message['image_wh'], odom)
+                self.tracker.add(objects, odom, time_s, in_view)
                 self.last_objects = len(objects)
             self.log.append(dict(seq=message['seq'], time_s=time_s, odom=odom, used=self.last_seen,
                                  markers=message['markers'], process_ms=message.get('process_ms'),
@@ -638,7 +643,9 @@ class TableSensing:
                   f'\nError (eval only): {e["position_mm"]:.0f} mm  {e["yaw_deg"]:+.1f} deg  height {e["height_mm"]:+.0f} mm')
         if self.detect_objects:
             in_view = 'waiting for 3 markers' if self.last_objects is None else f'{self.last_objects} in view'
-            lines += f'\nObjects on table: {len(self.objects())} tracked ({in_view})'
+            objects = self.objects()
+            fresh = sum(o['age_s'] <= 1. for o in objects)
+            lines += f'\nObjects on table: {len(objects)} tracked, {fresh} seen in the last second ({in_view})'
             evaluation = self.object_evaluation()
             if evaluation:
                 found = [r for r in evaluation['per_object'] if r['found']]
@@ -672,13 +679,14 @@ class TableSensing:
             mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE, np.array([.02, 0, 0]),
                                 world(center), np.eye(3).ravel(), SENSED)
             scene.ngeom += 1
-        for obj in self.objects():               # detected objects as magenta wire boxes
+        for obj in self.objects():               # detected objects as magenta wire boxes, dim when stale
             corners = [world(c) for c in obj['corners_odometry']]
+            colour = OBJECT if obj['age_s'] <= 1. else STALE_OBJECT
             for a, b in BOX_EDGES:
                 if scene.ngeom >= scene.maxgeom:
                     return
                 geom = scene.geoms[scene.ngeom]
-                mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), OBJECT)
+                mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), colour)
                 mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, .002, corners[a], corners[b])
                 scene.ngeom += 1
 
@@ -712,6 +720,83 @@ def run_sensing_headless(loop, sensing, backoff_m, rate_hz=5.):
                 odom = loop.plant.read_odometry()['odom']
                 print(f't={i * loop.dt:4.1f}s  base odom x {odom[0]:+.2f} m  markers in view {sensing.last_seen}  '
                       f'IK {loop.status}', flush=True)
+    return sensing.save()
+
+
+class SenseThenWipe:
+    """--sense-table with --wipe: back away and sense the table, come back to the
+    start pose, then wipe a lap of the table while sensing (and object detection)
+    keep running. The lap follows the nominal table description, or with
+    table_source='sensed' the sensed one (sensed_table.yaml) when there is one."""
+
+    def __init__(self, loop, sensing, nominal_table, backoff_m, pattern, sides, table_source='nominal',
+                 return_s=6., settle_s=1.):
+        self.loop, self.sensing = loop, sensing
+        self.nominal_table, self.pattern, self.sides, self.table_source = nominal_table, pattern, sides, table_source
+        self.start = dict(loop.targets)
+        self.look, self.look_s = look_trajectory(self.start, backoff_m)
+        self.backed = {s: (self.start[s][0] + np.array([-backoff_m, 0., 0.]), self.start[s][1]) for s in SIDES}
+        self.return_s = return_s
+        self.wipe_at = self.look_s + return_s + settle_s
+        self.wipe = self.wipe_s = self.table_used = None
+
+    def phase(self, t):
+        if t < self.look_s:
+            return 'sensing (backing off)'
+        if t < self.wipe_at:
+            return 'returning to the table'
+        return 'wiping' if self.wipe_s is None or t - self.wipe_at <= self.wipe_s else 'lap done'
+
+    def _build(self):
+        from hexfellow_deploy.wiping.path import wipe_lap
+        estimate = self.sensing.save()
+        sensed = self.sensing.output / 'sensed_table.yaml'
+        if self.table_source == 'sensed' and estimate is not None and sensed.exists():
+            self.table_used = sensed
+        else:
+            if self.table_source == 'sensed':
+                print('No sensed table; wiping the nominal table instead.', flush=True)
+            self.table_used = Path(self.nominal_table)
+        self.wipe, self.wipe_s = wipe_lap(self.start, self.table_used, self.pattern, sides=self.sides)
+        print(f'Wiping lap ({self.pattern}) on the {"sensed" if self.table_used != Path(self.nominal_table) else "nominal"} '
+              f'table ({self.table_used}): {self.wipe_s:.0f} s', flush=True)
+
+    def __call__(self, t):
+        if t < self.look_s:
+            return self.look(t)
+        if t < self.wipe_at:
+            a = _smooth(t - self.look_s, self.return_s)
+            return {s: (self.backed[s][0] + a * (self.start[s][0] - self.backed[s][0]), self.start[s][1]) for s in SIDES}
+        if self.wipe is None:
+            self._build()
+        return self.wipe(min(t - self.wipe_at, self.wipe_s))    # hold the end pose, as --wipe does
+
+    @property
+    def duration(self):
+        return None if self.wipe_s is None else self.wipe_at + self.wipe_s
+
+
+def run_sense_wipe_headless(loop, sensing, sequence, coverage, rate_hz=5.):
+    """The --sense-table --wipe sequence without a window; prints progress and the result."""
+    every = max(1, round(1. / (rate_hz * loop.dt)))
+    i = 0
+    while sequence.duration is None or i * loop.dt <= sequence.duration + 1.:
+        t = i * loop.dt
+        targets = sequence(t)
+        if targets is not None and loop.fault is None:
+            loop.targets = targets
+        loop.tick()
+        coverage.update(site_world(loop.plant.data, 'right')[0])
+        if i % every == 0:
+            sensing.request(wait_s=10.)
+        if i % round(5. / loop.dt) == 0:
+            evaluation = sensing.object_evaluation() if sensing.detect_objects else None
+            cubes = '' if not evaluation else (f'  cubes tracked {len(sensing.objects())}, '
+                                               f'found {evaluation["found"]}/{evaluation["truth"]}')
+            print(f't={t:5.1f}s  {sequence.phase(t):<22}  covered {100 * coverage.fraction:4.1f}%{cubes}  '
+                  f'IK {loop.status} faults {loop.faults}', flush=True)
+        i += 1
+    print(f'Table covered: {100 * coverage.fraction:.1f}%  IK faults {loop.faults}', flush=True)
     return sensing.save()
 
 
@@ -843,6 +928,8 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                               f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
                 if coverage is not None:
                     lines += f'\nTable covered: {100 * coverage.fraction:.1f}%'
+                if hasattr(trajectory, 'phase'):
+                    lines += f'\nPhase: {trajectory.phase(tick * loop.dt)}'
                 if sensing is not None:
                     lines += sensing.text()
                 viewer.set_texts([
@@ -883,8 +970,12 @@ def main():
                              'with --table, ArUco detections are drawn on it')
     parser.add_argument('--head-camera-fps', type=float, default=30., metavar='HZ',
                         help='head camera window frame rate (wall clock), also with --sense-table')
-    parser.add_argument('--head-camera-scale', type=float, default=2., metavar='X',
-                        help='initial head camera window size as a multiple of 640x360')
+    parser.add_argument('--head-camera-scale', type=float, default=.75, metavar='X',
+                        help='head camera window size as a multiple of 640x360 (default 0.75: 480x270); '
+                             'also with --sense-table')
+    parser.add_argument('--head-camera-pos', type=int, nargs=2, default=None, metavar=('X', 'Y'),
+                        help='head camera window top-left corner in screen points '
+                             '(default: top-right corner of the screen)')
     parser.add_argument('--cubes', type=int, default=0, metavar='N',
                         help='put N 5 cm cubes on the table at random (needs --table)')
     parser.add_argument('--cube', type=float, nargs=2, action='append', default=[], metavar=('X', 'Y'),
@@ -897,6 +988,9 @@ def main():
                         help='with --sense-table: find objects (e.g. the cubes) on the table from head-camera depth')
     parser.add_argument('--depth-noise', type=float, default=0., metavar='C',
                         help='with --detect-objects: depth noise sigma = C * range^2 (C in 1/m; ZED-like ~0.005)')
+    parser.add_argument('--wipe-table', choices=['nominal', 'sensed'], default='nominal',
+                        help='with --sense-table --wipe: wipe the nominal table (default) or the sensed one. The '
+                             'wipe path sits at a right-wrist joint limit: a table sensed ~5 mm low faults it')
     parser.add_argument('--sense-backoff', type=float, default=.7, metavar='M',
                         help='how far the robot backs away to frame the table with --sense-table')
     parser.add_argument('--sense-rate', type=float, default=5., metavar='HZ',
@@ -942,8 +1036,8 @@ def main():
         parser.error('--detect-objects needs --sense-table (it uses the sensed table)')
     if args.sense_table and not (args.whole_body and args.table):
         parser.error('--sense-table needs --whole-body and --table')
-    if args.sense_table and (args.wipe or args.head_camera):
-        parser.error('--sense-table runs on its own (it opens its own camera window); drop --wipe/--head-camera')
+    if args.sense_table and args.head_camera:
+        parser.error('--sense-table opens its own head camera window; drop --head-camera')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -956,12 +1050,18 @@ def main():
     try:
         if args.sense_table:
             sensing = TableSensing(loop, args.table, output, visible=args.headless is None,
+                                   window_scale=args.head_camera_scale, window_position=args.head_camera_pos,
                                    detect_objects=args.detect_objects, depth_noise=args.depth_noise)
         if args.head_camera:
             from hexfellow_deploy.sim.head_camera_window import HeadCameraWindow
-            head_camera = HeadCameraWindow(plant.scene, table=args.table, scale=args.head_camera_scale)
+            head_camera = HeadCameraWindow(plant.scene, table=args.table, scale=args.head_camera_scale,
+                                           position=args.head_camera_pos)
             head_camera.send(plant.data.qpos)
-        if args.headless is not None and sensing is not None:
+        if args.headless is not None and sensing is not None and args.wipe:
+            from hexfellow_deploy.wiping.coverage import Coverage
+            sequence = SenseThenWipe(loop, sensing, args.table, args.sense_backoff, args.wipe, args.sides, args.wipe_table)
+            run_sense_wipe_headless(loop, sensing, sequence, Coverage(args.table), args.sense_rate)
+        elif args.headless is not None and sensing is not None:
             run_sensing_headless(loop, sensing, args.sense_backoff, args.sense_rate)
         elif args.headless is not None and args.whole_body:
             run_whole_body_moves(loop)
@@ -969,10 +1069,17 @@ def main():
             run_headless(loop, args.headless)
         else:
             trajectory = coverage = trajectory_s = None
-            if sensing is not None:
+            if sensing is not None and args.wipe:
+                from hexfellow_deploy.wiping.coverage import Coverage
+                coverage = Coverage(args.table)        # scored against the real table
+                trajectory = SenseThenWipe(loop, sensing, args.table, args.sense_backoff, args.wipe, args.sides,
+                                           args.wipe_table)
+                print(f'Table sensing: backing off {args.sense_backoff:.2f} m, then returning to wipe '
+                      f'the {args.wipe_table} table at t = {trajectory.wipe_at:.0f} s', flush=True)
+            elif sensing is not None:
                 trajectory, trajectory_s = look_trajectory(dict(loop.targets), args.sense_backoff)
                 print(f'Table sensing: backing off {args.sense_backoff:.2f} m over {trajectory_s:.0f} s', flush=True)
-            if args.wipe:
+            elif args.wipe:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)
                 from hexfellow_deploy.wiping.path import wipe_lap
