@@ -324,6 +324,16 @@ class StreamEndpoint(MobileEndpoint):
                 wake()
 
 
+def wheel_odometry(state):
+    """Startup-relative base pose and body velocity from the endpoint's own odometry transform."""
+    yaw = float(state.q[2])
+    c, s = np.cos(yaw), np.sin(yaw)
+    body = np.array([[c, s], [-s, c]]) @ np.asarray(state.v[:2], dtype=float)
+    stamp = float(state.received['base'])
+    return dict(timestamp_s=stamp, received_s=stamp, odom=[float(x) for x in state.q[:3]],
+                body_velocity=[float(body[0]), float(body[1]), float(state.v[2])])
+
+
 class NativeDriver:
     def __init__(self,mapping,profile,config,*,timeout_s,startup_lift_m=None):
         from functools import partial
@@ -343,7 +353,7 @@ class NativeDriver:
         hands = self.endpoint.hand_feedback()
         self.state = state
         return dict(measured=sensor_packet(state,hands,self.endpoint.grippers),
-                    received=dict(state.received), timing=state.timing)
+                    received=dict(state.received), timing=state.timing, odometry=wheel_odometry(state))
 
     def check(self):
         for name, gate in self.endpoint.direct_gates.items():

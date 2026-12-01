@@ -9,6 +9,9 @@ from .interfaces.contract import Action
 
 class ManualTCPControl:
     def __init__(self, executor, period_s):
+        if getattr(executor, 'whole_body', False):
+            raise ValueError('Mouse-drag TCP control is fixed-base only: the viewer draws the robot at the origin, '
+                             'so a held target would move with the base. Use a whole-body trajectory.')
         config = executor.ik.core.config
         self.executor, self.dt = executor, period_s
         self.linear_speed = config.target_linear_velocity_limit

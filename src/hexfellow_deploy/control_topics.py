@@ -69,15 +69,34 @@ class NumericTopic(ArrayCommWrapper):
         return self.decode(row.array[1:])
 
 
+def encode_odometry(value):
+    """Wheel odometry (startup-relative x, y, yaw and body velocity), or absent on fixed-base backends."""
+    if value is None:
+        return [0.]*9
+    if len(value['odom']) != 3 or len(value['body_velocity']) != 3:
+        raise ValueError('Invalid wheel-odometry report')
+    return [1., value['timestamp_s'], value['received_s'], *value['odom'], *value['body_velocity']]
+
+
+def decode_odometry(a):
+    if integer(a[0]) not in (0, 1):
+        raise ValueError('Invalid wheel-odometry flag')
+    if a[0] == 0:
+        return None
+    return dict(timestamp_s=float(a[1]), received_s=float(a[2]), odom=a[3:6].tolist(), body_velocity=a[6:9].tolist())
+
+
 class FeedbackTopic(NumericTopic):
-    LENGTH = 40
+    LENGTH = 49
 
     def encode(self, value):
         return [*encode_sensor(value['measured']), *received(value['received']),
-                integer(value.get('publication_sequence', -1)), value.get('published_s', 0.)]
+                integer(value.get('publication_sequence', -1)), value.get('published_s', 0.),
+                *encode_odometry(value.get('odometry'))]
 
     def decode(self, a):
-        value = dict(measured=decode_sensor(a[:33]), received=dict(zip(GROUPS, a[33:37].tolist())))
+        value = dict(measured=decode_sensor(a[:33]), received=dict(zip(GROUPS, a[33:37].tolist())),
+                     odometry=decode_odometry(a[39:48]))
         sequence = integer(a[37])
         if sequence >= 0:
             value.update(publication_sequence=sequence, published_s=float(a[38]))

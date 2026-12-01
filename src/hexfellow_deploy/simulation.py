@@ -179,7 +179,7 @@ class SimulationPlant:
         measured = self.sensor.read(self.data.sensordata, self.clock())
         # Plant coordinates go only to the renderer, never the policy topic.
         self.snapshot = dict(measured=measured, received={n: measured["timestamp_s"] for n in ("left","right","theta","base")}, sim_s=float(self.data.time),
-                             qpos=self.data.qpos.tolist(), qvel=self.data.qvel.tolist())
+                             qpos=self.data.qpos.tolist(), qvel=self.data.qvel.tolist(), odometry=self.odometry.read())
 
     def _cycle(self):
         pending = self.pending

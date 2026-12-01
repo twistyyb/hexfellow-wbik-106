@@ -121,6 +121,12 @@ class BackendProxy:
             raise RuntimeError('Feedback provenance does not match selected sample')
         return self.selected['received']
 
+    def odometry_for(self, measured):
+        """Wheel odometry published with the selected encoder sample (None on fixed-base backends)."""
+        if measured != self.selected['measured']:
+            raise RuntimeError('Odometry provenance does not match selected sample')
+        return self.selected.get('odometry')
+
     def submit(self, sequence, command, mit, reference_velocity, *, timeout_s=.1,
                stopped=lambda: False, on_wait=None):
         frame = dict(sequence=sequence, created_s=float(mit.timestamp_s), command=command,
@@ -214,7 +220,7 @@ class BackendComponent(DABaseInterface):
             deadline = time.monotonic()+30
             while not self.stopping:
                 snapshot = driver.snapshot
-                self.feedback.put(dict(measured=snapshot['measured'], received=snapshot['received']))
+                self.feedback.put(dict(measured=snapshot['measured'], received=snapshot['received'], odometry=snapshot.get('odometry')))
                 control = self.control.get()
                 if control and control.get('phase') == 'initialized':
                     break
@@ -227,7 +233,7 @@ class BackendComponent(DABaseInterface):
                 # Continue measured-time camera pairing while IK waits for its
                 # final stationary seed. No policy action runs during this phase.
                 snapshot = driver.snapshot
-                self.feedback.put(dict(measured=snapshot['measured'], received=snapshot['received']), timeout=.001)
+                self.feedback.put(dict(measured=snapshot['measured'], received=snapshot['received'], odometry=snapshot.get('odometry')), timeout=.001)
                 self.measured.put(snapshot['measured'])
                 if self.backend == 'simulation':
                     self.plant_state.put(snapshot)
@@ -242,7 +248,7 @@ class BackendComponent(DABaseInterface):
                 print('Startup lift complete; locking lift for the policy session.', flush=True)
             seed = driver.snapshot
             stream.seed(seed['measured'])
-            self.feedback.put(dict(measured=seed['measured'],received=seed['received']),timeout=.01)
+            self.feedback.put(dict(measured=seed['measured'],received=seed['received'],odometry=seed.get('odometry')),timeout=.01)
             (output/'backend_metadata.json').write_text(json.dumps(metadata,indent=2)+'\n')
             state.pop('metadata',None)
             state.update(phase='running',reference_seed=seed['measured'])
@@ -261,7 +267,8 @@ class BackendComponent(DABaseInterface):
                 feedback_sequence += 1
                 published_s = time.monotonic()
                 published = self.feedback.put(dict(measured=measured, received=snapshot['received'],
-                    publication_sequence=feedback_sequence, published_s=published_s), timeout=.001)
+                    publication_sequence=feedback_sequence, published_s=published_s,
+                    odometry=snapshot.get('odometry')), timeout=.001)
                 feedback_timing.append(dict(started_s=started, completed_s=time.monotonic(),
                     publication_sequence=feedback_sequence, published_s=published_s,
                     received=snapshot['received'], snapshot_timing=snapshot.get('timing'), published=published))
