@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-07. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-01. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -121,8 +121,11 @@ In order, by phase. Pick up any open task in the current phase.
 ### 1. Setup
 - [x] Decide the controller: Bryan's whole-body stack
 - [x] Merge `bryan/whole-body-drag` into `main`
+- [x] Merge the week 1 branches (`bryan/trajectory` with Eva's `eva/collision-check`, and Varun's `head-camera`) into `main` (2026-11-11)
 - [x] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
+- [x] Merge Zi Wang's lab robot config (upstream `1195136`) and `eva/collision-check` into `main` (2026-12-01)
+- [ ] Set up the Ubuntu laptop with two checkouts: our `main` for sim, Zi's `1195136` for the robot (`docs/ROBOT_DAY.md`)
 
 ### 2. Week 1 sim tasks
 These four run in parallel from the nominal table values.
@@ -130,34 +133,34 @@ These four run in parallel from the nominal table values.
 **Week 1 task 1: base keep-out and recommended base trajectory** (Eva)
 To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3`.
 
-- [ ] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle
-- [ ] Recommended base trajectory around the table, followed as a soft reference
+- [x] Hard keep-out in the IK: each tick, keep the base on the outer side of the nearest table edge, with a margin and the footprint as a circle. A braking-distance limit on closing speed toward the nearest edge (`wiping/keepout.py`, `docs/BASE_REFERENCE.md`)
+- [x] Recommended base trajectory around the table, followed as a soft reference
 - [ ] Test in an interactive viewer: drag targets across the table, out of reach and around corners
 - [ ] Report the minimum base-to-table distance, a short video of a corner, and what breaks
-- [ ] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner
-- [ ] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner
+- [x] Include heading in the recommended base trajectory, not just position. On a full lap the base heading lags the path by 20-30°, and the right wrist roll hits its limit at the third corner. Cause: the sim scene capped base yaw at ±180° and 0.25 rad/s; `--whole-body` now matches the IK (±360°, 0.5 rad/s), and the full lap runs without a fault
+- [x] Check the keep-out at the short-side corners. Without it, the base clipped about 2 cm under the table edge going around the first corner. Full lap with the keep-out: the base stays at least 51 mm from the table
 
 **Week 1 task 2: wiping path** (Liam)
-- [ ] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists
+- [x] Generator: table corners and height to a moving hand pose, with small circles along a covering path, plus twists (`wiping/path.py`; twists by numerical differentiation in `trajectory/`)
 - [x] Check reach: how far in from the table edge the hand reaches, pointing down at surface height, with the lift locked and the base outside the keep-out
-- [ ] Coverage score in sim: fraction of the tabletop the pad passed over
-- [ ] Run along one long side; report peak and final hand error and coverage
+- [x] Coverage score in sim: fraction of the tabletop the pad passed over
+- [x] Run along one long side; report peak and final hand error and coverage
 
 **Week 1 task 3: table pose from ArUco** (Varun)
-- [ ] Build the shared sim table scene with ArUco markers on its corners
-- [ ] Render the head camera (`policy_rgb`), detect the markers, and convert the table pose to the robot frame
+- [x] Build the shared sim table scene with ArUco markers on its corners
+- [x] Render the head camera (`policy_rgb`), detect the markers, and convert the table pose to the robot frame (`wiping/table_sensing.py`, `--sense-table`)
 - [ ] Check what the head and wrist camera calibrations are good for
 - [ ] Report pose and height error from several robot positions, and which markers stay visible as the robot moves
-- [ ] If time: detect the cube on the table
+- [x] If time: detect the cube on the table (`wiping/object_detection.py`, `--detect-objects`)
 
 **Week 1 task 4: whole-body IK follows a general trajectory** (Bryan)
-- [ ] Track time-parameterized hand trajectories (pose plus velocity) smoothly
-- [ ] Add the base reference input and the hook for the keep-out constraint
-- [ ] Reduce faults and base yaw oscillation; add odometry delay compensation
-- [ ] Track a circle moving along a line beyond arm reach, with no faults
-- [ ] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it
-- [ ] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner
-- [ ] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`)
+- [x] Track time-parameterized hand trajectories (pose plus velocity) smoothly: `trajectory/` module, YAML segments, `--trajectory` in the viewer, `scripts/run_trajectory.py` (`docs/TRAJECTORIES.md`)
+- [x] Add the base reference input and the hook for the keep-out constraint (Eva's `set_base_reference` and `set_base_keepout`; plus a base reference computed from any hand path)
+- [x] Reduce faults and base yaw oscillation; add odometry delay compensation. Reference yaw cost 500 takes yaw reversals on a full lap from 118 to 1; `delay_compensation` recovers the no-delay error at 60 and 100 ms
+- [x] Track a circle moving along a line beyond arm reach, with no faults: `moving_circle.yaml`, 7.4 mm peak, 2.6 mm RMS
+- [x] Option to hold a free arm in joint space instead of tracking its hand target. The left arm's joints swing up to 50° while the base wobbles under it. `idle_arm: hold_in_base` holds the hand relative to the base: swing 50° -> 5°
+- [x] Let the pad's rotation about its own axis be free, since a round pad doesn't care. Then the wrist roll doesn't need to follow every corner. `free_pad_roll`, off by default: no measured gain since Eva's yaw-limit fix, and a roll cost of 0.05 or less faults
+- [x] Keep the base gliding while the arm makes the strokes. On one long side of zigzag the base travels 12.7 m for a 1.9 m side, following every stroke, with 30 mm peak hand error (`scripts/wipe_run.py`). Cause: 3 s strokes need the elbow at 1.63 rad/s, over the 1.2 rad/s arm cap, so the solver borrowed base motion; the arm alone can reach every stroke. `configs/trajectories/wipe_lap.yaml` now uses 6 s strokes and a stiffer base: full lap with no faults, base ripple 0.035 -> 0.003 m/s, 1.8 mm RMS, but about 6 minutes instead of 3 (`docs/TRAJECTORIES.md`)
 
 **Shared by Friday**
 - [ ] Check-In 1 slides, one per task
@@ -165,15 +168,21 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Message the robot owners: access dates and gantry, whether the robot and camera calibrations match the repo, base limits with the arms on
 
 ### 3. Integration in sim
-- [ ] Pass the sensed table description to the keep-out and path automatically
+- [x] Pass the sensed table description to the keep-out and path automatically: `--sense-table --wipe`, and `run_trajectory.py --sense-table` headless; the lap starts on the side the robot faces (`docs/BASE_REFERENCE.md`)
+- [ ] Fix the first-stroke fault when the table is sensed more than about 4 mm too low: the tilted gripper jaws touch the tabletop; 5 cm clearance removes it in sim. Sensing reads 2-9 mm low (`docs/BASE_REFERENCE.md`)
+- [ ] Sense the full size of long tables: on 0.9 x 2.4 m only the markers at one end were used
+- [x] Experiment (Eva): let part of the base go under the table, as long as the robot's body clears the table's side and the base clears the legs. In sim: the band reaches 0.35 m in instead of 0.28 m, and a 0.9 m deep table goes from 74% to 86% coverage; needs measured legs and robot geometry before hardware (`docs/BASE_REFERENCE.md`)
 - [ ] Follow the full wipe path with the keep-out and base reference active; fix the parts the solver can't follow
 - [ ] Tune the distance from the table edge so the hand covers as much of the table as possible
 - [ ] One script that runs sensing, keep-out, path and IK end to end
 - [ ] Log the evaluation metrics above for every run
-- [ ] Baselines on the same table: base locked, and drive-stop-wipe
+- [x] Baselines on the same table: base locked, and drive-stop-wipe (`wiping/baselines.py`; `--baseline` in the viewer). `scripts/wipe_benchmark.py` runs each (`--whole-body`, `--drive-stop-wipe`, `--base-locked`; all three by default). Full lap: whole-body 357 s, 98.5% coverage, 1.8 mm RMS; drive-stop-wipe 451 s, 98.3%, 3.4 mm RMS; base locked one 0.18 m station, 6.6%. With the base parked, the arm hits wrist limits on stations longer than about 0.18 m
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe
+The lab config only moves the arms (lift held, base still), and its source binding rejects our `main`, which changes five bound files. First sessions use Zi's untouched checkout; see `docs/ROBOT_DAY.md`. The GP80s were removed on 2026-12-01 and are expected back.
+- [ ] First session with Zi: power on, E-stop, preflight, arm-only mouse drag, save the logs
+- [ ] Ask Zi to bind our whole-body code for research runs, and for a supported path for base and lift commands
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
 - [ ] Check the GP80 holds the pad

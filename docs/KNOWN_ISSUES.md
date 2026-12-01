@@ -12,7 +12,8 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 4. **Only the whole-body profiles model the GP80 with a base:** `x7-gp80-whole-body-sim-v3` (default), `-v2` and `-v1`. The `x7-mit-highspeed-v10-base*` profiles use the old gripper. [ran]
 5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
 6. **All 14 mappings in `robot_resources/config/hardware/` carry `read_only_candidate`.** [ran] Local deployment configs aren't in this repo by design.
-7. **No target detection, tracking, localization or state filter exists.** [ran: code search]
+7. **The lab robot config (`configs/hardware/lab_robot/`, from Zi Wang on 2026-12-01) is arm-only and source-bound.** The lift holds, the base stays still and both grippers are `null` (removed). `research_release.json` hashes 271 files; our `main` changes five of them (`ik_core.py`, `motion_profile.py`, `simulation.py`, `scheduling.py`, `shm_comm.py`), so its preflight fails there by design. Use Zi's commit `1195136` for robot runs (`docs/ROBOT_DAY.md`). [ran: hash check]
+8. **No target detection, tracking, localization or state filter exists.** [ran: code search]
 
 ## Status
 | Capability | Status | Basis |
@@ -27,7 +28,10 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Whole-body small drags | v3: linked drags up to about 10 cm leave the base parked (v1/v2 moved it on almost every drag) | [ran] |
 | Whole-body with GP80 under odometry error | 60 ms delay: 24-29 mm peak; 2% scale: about 18 mm final; 5 mm noise at 50 Hz: up to 100 mm peak, base yaw wanders; no compensation yet | [ran] |
 | Old-gripper whole-body with GP80 settings | raises on the gravity hash, then on collision frames | [ran] |
-| Lookahead, task priorities, relative-hand task | missing | [code] |
+| General hand trajectories (YAML segments, wipe lap) with feedforward, hand-path base reference and switchable options | works in sim (on main since 2026-11-11): moving circle beyond reach 7.4 mm peak; full tuned wipe lap 98.5% coverage, no faults | [ran] `docs/TRAJECTORIES.md` |
+| Odometry delay compensation | works in sim with exact report timestamps; hardware needs a measured delay | [ran] `docs/TRAJECTORIES.md` |
+| Base ripple while wiping | fixed in sim by 6 s strokes (`wipe_lap.yaml`): 0.035 -> 0.003 m/s; 3 s strokes need the elbow over the 1.2 rad/s arm cap, and raising the cap to 1.8 faults on the short side | [ran] `docs/TRAJECTORIES.md` |
+| Task priorities, relative-hand task | missing | [code] |
 | Swerve or wheel model | missing; base is 3 ideal velocity joints | [code] |
 | Base state in runtime topics | missing; `feedback` has lift and arm joints only. The Mac script reads `SimulationPlant.read_odometry()` directly | [code] |
 | Vendor odometry | read only in `robotics/hardware/` session paths; accuracy unmeasured | [code] |
@@ -51,6 +55,7 @@ They're independent, and results from one don't carry over.
 ## Traps
 - **Quiet stops:** `measured_overspeed` sets a brake and hold with `diagnostics.fault = None` (`ik_core.py:3271`). A run can end far from its target with no fault. Check `status` and `stop_reason`. [ran]
 - **False lift overspeed in the whole-body scene:** its lift is underdamped (kp 1200 N/m, damping 45 N s/m), and fast motion stalls up to 870 mm from target. Raising lift damping to 270 N s/m removed the stalls. That is a test workaround, not a model of the real lift. `docs/VALIDATION.md` describes the same issue, fixed only in `SimulationPlant`. [ran]
+- **Sim base yaw limits:** `configs/scenes/apple_on_table.yaml` limits the plant base to ±180° yaw and 0.25 rad/s, while the whole-body IK assumes unbounded yaw at 0.5 rad/s. A full table lap stalled at −180° and faulted at the third corner. `scripts/mac_interactive_ik.py` now widens both for `--whole-body`. [ran]
 - **Wall-clock deadline:** `ControlDeadlineExceeded` depends on machine load, so it can fire on a busy laptop. Rerun before treating it as a solver failure. [ran]
 - **Misleading filenames:** `docs/validation/hardware_*` and `general_ik_hardware_*` used the sim backend, with `hardware_qualified: false`. [log]
 - **Target limits aren't speeds:** "2.0 m/s, 4.0 rad/s" are target limits. Measured figures depend on the path. [code]

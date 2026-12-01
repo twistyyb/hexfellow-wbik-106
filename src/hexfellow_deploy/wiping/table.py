@@ -6,6 +6,15 @@ import cv2
 import yaml
 
 TABLE_CONFIG = Path(__file__).resolve().parents[3] / "configs/scenes/wipe_table.yaml"
+TOP_THICKNESS_M = 0.03
+LEG_SIZE_M = 0.05
+
+
+def leg_centers(table, leg=LEG_SIZE_M):
+    """Centers of the square legs in the table frame, one leg size in from each corner, as the sim table is
+    built. table: the description's table section. The description doesn't record legs yet."""
+    depth, width = table["size_m"]
+    return [(sx * (depth / 2 - leg), sy * (width / 2 - leg)) for sx, sy in [(-1, -1), (1, -1), (1, 1), (-1, 1)]]
 
 
 def _v(values):
@@ -19,7 +28,7 @@ def _marker_png(dictionary, marker_id, path, pixels=240):
     return (pixels + 2 * border) / pixels
 
 
-def write_table_mjcf(config, output_dir, thickness=0.03, leg=0.05):
+def write_table_mjcf(config, output_dir, thickness=TOP_THICKNESS_M, leg=LEG_SIZE_M):
     table, markers = config["table"], config["markers"]
     depth, width = table["size_m"]
     height = table["surface_height_m"]
@@ -30,9 +39,9 @@ def write_table_mjcf(config, output_dir, thickness=0.03, leg=0.05):
     wood = "0.85 0.85 0.82 1"
     ET.SubElement(body, "geom", name="top", type="box", rgba=wood,
                   pos=_v([0, 0, height - thickness / 2]), size=_v([depth / 2, width / 2, thickness / 2]))
-    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (1, 1), (-1, 1)]):
+    for i, (x, y) in enumerate(leg_centers(table, leg)):
         ET.SubElement(body, "geom", name=f"leg{i}", type="box", rgba=wood,
-                      pos=_v([sx * (depth / 2 - leg), sy * (width / 2 - leg), (height - thickness) / 2]),
+                      pos=_v([x, y, (height - thickness) / 2]),
                       size=_v([leg / 2, leg / 2, (height - thickness) / 2]))
     dictionary = getattr(cv2.aruco, markers["dictionary"])
     for corner in markers["corners"]:

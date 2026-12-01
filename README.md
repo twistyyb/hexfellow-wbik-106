@@ -11,6 +11,38 @@ simulator and the real robot; only the device adapters differ.
 This is a snapshot of `main` of `ZiWang1105/hexfellow-deploy` (commit `ac7da9d`, 2026-10-17).
 The original, more detailed README is in [docs/DETAILED_README.md](docs/DETAILED_README.md).
 
+## Guide
+
+Work through these steps in order. Everything up to step 4 runs in simulation only.
+
+1. **Install** on your own Ubuntu computer: [Quick start](#quick-start-simulation), then the
+   robot SDK (see [Real robot](#real-robot)).
+2. **Learn the robot**: [robot model](#1-robot-model-urdf), [hardware specifications](#hardware-specifications),
+   [IK](#2-ik) and the [control stack](#3-control-stack). The control path is: paired left/right
+   TCP pose targets -> IK -> joint references -> MIT motor commands. Simulation and the real robot
+   share the same controller; only the device adapter differs.
+3. **Drag the arms in simulation** with the [interactive simulator IK](#4-interactive-simulator-ik).
+   Then plot `runs/<name>/control.jsonl` (reference vs. measured motion) to see how the arms track
+   a target.
+4. **Real robot** (only with a supervisor present for your first sessions):
+   [Real robot](#real-robot). In this mode only the arms move: the lift holds its startup height,
+   the base stays still and the grippers are braked.
+5. **Read further**: IK in `src/hexfellow_deploy/robotics/control/ik_core.py` and
+   `docs/GENERAL_IK.md`; architecture in `docs/ARCHITECTURE.md`; grippers in
+   `docs/GRIPPER_CONTROL.md`.
+
+### Safety rules for the real robot
+
+* Someone must stand at the **physical E-stop** whenever the robot is powered and controlled.
+  Space / R / Q in the viewer are software controls, not an E-stop.
+* Clear the robot's motion area before launch. Never launch while a gripper holds an object.
+* Drag slowly. The IK accepts targets up to 2.0 m/s and 4.0 rad/s; the mouse is not slowed down.
+* The lift rises to its top position when the robot is powered on.
+* Do not edit `configs/hardware/lab_robot/` or the robot code in `src/`. Any edit makes the
+  preflight fail with "source binding mismatch"; that is intended. Never edit the binding or
+  disable the check to get past it.
+* Never exceed the manufacturer limits below.
+
 ## Quick start (simulation)
 
 Ubuntu, with `build-essential`, `libeigen3-dev` and [`uv`](https://github.com/astral-sh/uv):
@@ -84,6 +116,16 @@ drives when the arms need help, its pose comes from simulated wheel odometry
 .venv/bin/python scripts/mac_interactive_ik.py --whole-body --headless 0    # 1 m forward/back/sideways, 90° turn
 ```
 
+**Hand trajectories.** `--trajectory FILE` plays a timed hand trajectory (YAML segments, or the
+wiping lap) with velocities, a base reference and switchable options; `8` pauses it.
+`scripts/run_trajectory.py FILE` runs one headless and saves metrics and a plot. Examples are in
+`configs/trajectories/`; see [docs/TRAJECTORIES.md](docs/TRAJECTORIES.md).
+
+```bash
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --trajectory configs/trajectories/moving_circle.yaml
+.venv/bin/python scripts/run_trajectory.py configs/trajectories/wipe_lap.yaml --table
+```
+
 **Table wiping (our project).** `--table` adds the table from `configs/scenes/wipe_table.yaml`, with
 ArUco markers on its corners. `--wipe` drives the right hand around it and paints the area the sponge
 covered green, with the percentage on screen. `--speed` plays back faster than real time.
@@ -92,10 +134,13 @@ covered green, with the percentage on screen. `--speed` plays back faster than r
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table                       # drag targets next to the table
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe --speed 3      # zigzag lap
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --wipe circles --sides 3
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --trajectory configs/trajectories/wipe_lap.yaml --baseline drive-stop-wipe --speed 3
 .venv/bin/python scripts/wipe_reach.py --tilt-deg 30                                        # reach in from the table edge
+.venv/bin/python scripts/wipe_benchmark.py --sides 4                                        # whole-body vs both baselines
 ```
-`--sides 1-4` sets how many sides to wipe; the full lap (4) currently faults at the third corner
-(see `PROJECT_PLAN.md`).
+`--sides 1-4` sets how many sides to wipe. `--baseline drive-stop-wipe` or `base-locked` replays the lap with
+the base parked while the hand wipes. `wipe_benchmark.py` runs whole-body and both baselines headless
+(`--whole-body`, `--drive-stop-wipe`, `--base-locked` to pick) and prints the metrics table.
 
 The head camera view, ArUco table sensing and cubes on the table are in
 [Head camera, table sensing and objects](#head-camera-table-sensing-and-objects-simulation) below.
@@ -152,10 +197,8 @@ runs use `python`.
 |---|---|---|
 | `--head-camera` | viewer | Second window with the head camera (`policy_rgb`, calibrated ZED intrinsics, 640x360). With `--table`, ArUco markers are outlined. |
 | `--head-camera-fps HZ` | | Camera window frame rate (default 30); also used by `--sense-table` |
-| `--head-camera-scale X` | | Window size as a multiple of 640x360 (default 0.75: 480x270); also used by `--sense-table` |
-| `--head-camera-pos X Y` | | Window's top-left corner in screen points (default: top-right corner of the screen) |
-| `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. Opens its own camera window, so drop `--head-camera`. With `--wipe` it then returns and wipes a lap while sensing (and `--detect-objects`) keep running. |
-| `--wipe-table nominal\|sensed` | `--sense-table --wipe` | Which table the lap follows (default nominal; see Limits) |
+| `--head-camera-scale X` | | Initial window size as a multiple of 640x360 (default 2) |
+| `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. With `--wipe` or `--trajectory` it then plans around the sensed table (see `docs/BASE_REFERENCE.md`). Not combinable with `--head-camera` (it opens its own camera window). |
 | `--sense-backoff M` | `--sense-table` | How far the robot backs away to see all four corners (default 0.7 m) |
 | `--sense-rate HZ` | `--sense-table` | Sensing frames per second (default 5) |
 | `--cubes N` | `--table` | N cubes at random, clear of the edges, the markers and each other |
@@ -226,12 +269,12 @@ estimate and its error on screen.
 **Limits.** At 640x360 the head camera cannot resolve the 10 cm markers, so sensing renders at
 1920x1080. Cubes touching each other merge into one object; anything within 3 cm of the robot is
 removed with it; a cube hidden from the camera is kept only if it was seen earlier. The depth
-noise model is per pixel; real stereo error is patchier, so expect worse on hardware. `--wipe-table sensed` makes the lap follow the sensed table, but the wipe path currently sits at a
-right-wrist joint limit: a table only ~5 mm lower than nominal (the sensed height runs 3-5 mm low)
-faults the IK about 10 s into the lap, with or without sensing. So the default is the nominal table
-until the path or the controller has more margin. While wiping, the base turns 25-35 degrees toward
-the side being wiped, so cubes on the other side leave the camera's view and keep their last known
-position; a cube the hand is pushing is partly removed with the hand and can read up to ~10 cm off.
+noise model is per pixel; real stereo error is patchier, so expect worse on hardware.
+
+**Sense, then wipe.** `--sense-table --wipe` plans the keep-out, the wiping lap and the recommended
+base trajectory from `sensed_table.yaml` once sensing is done; headless, use
+`scripts/run_trajectory.py --wipe zigzag --table --sense-table`. Details and results are in
+`docs/BASE_REFERENCE.md`.
 
 ## 1. Robot model (URDF)
 
@@ -252,6 +295,29 @@ Meshes are in `robot_resources/urdf/meshes/`. Notes:
   model config (`src/hexfellow_deploy/robotics/control/robot_model.py`).
 * The default runtime config `configs/hardware/desktop.yaml` uses
   `maver_x4_gp80_zed_40deg.urdf`.
+
+## Hardware specifications
+
+Manufacturer values for the Maver X4. Joints are numbered 1-7 from the shoulder to the wrist.
+
+**Arm joints**
+
+| Joints | Max speed | Peak torque | Continuous torque | MIT kp | MIT kd |
+| --- | --- | --- | --- | --- | --- |
+| 1-2 | 6 rad/s | 52 Nm | 20 Nm | 250 | 10 |
+| 3-4 | 6 rad/s | 28 Nm | 9 Nm | 200 | 5.0 |
+| 5-7 | 12.56 rad/s | 6.8 Nm | 3 Nm | 150 | 2.5 |
+
+The MIT kp/kd values are the manufacturer's recommendation with a GP80 gripper as the end
+effector. Control the gripper itself through the gripper position-control interface
+(`docs/GRIPPER_CONTROL.md`), not through MIT arm commands.
+
+**Lift**: max speed 0.24 m/s, rated payload 25 kg.
+
+**Chassis (base)**: max speed 2.9 m/s.
+
+These are hardware ceilings. The deployment configs here run well below some of them (for example
+the lab config limits the lift to 0.025 m/s and the base to 0.4 m/s).
 
 ## 2. IK
 
@@ -324,12 +390,45 @@ Code: `src/hexfellow_deploy/interactive.py`.
 ## Real robot
 
 The same mouse dragging on the real robot is `src/hexfellow_deploy/hardware_interactive.py`,
-documented in [docs/HARDWARE_INTERACTIVE_IK.md](docs/HARDWARE_INTERACTIVE_IK.md). Hardware runs
-need the optional SDK (`uv pip install --python .venv/bin/python -e '.[hardware]'`), a
-machine-local deployment config and the explicit flags `--execute --confirm-onsite-ready`.
-The configs in this repository are uncommissioned templates; simulation results do not
-qualify hardware safety. This interactive path has no recorded hardware run, and no log in
-this repo shows the base moving under API control.
+documented in [docs/HARDWARE_INTERACTIVE_IK.md](docs/HARDWARE_INTERACTIVE_IK.md).
+`configs/hardware/lab_robot/` is the lab robot's deployment config (robot addresses, grippers,
+mapping, research binding). Every path in it points inside this repository, so it works from
+a fresh clone on any Ubuntu computer.
+
+One-time setup on your computer (after `./scripts/setup_sim.sh`):
+
+```bash
+uv pip install --python .venv/bin/python --no-build-isolation -e '.[hardware]'   # robot SDK
+```
+
+Connect your computer to the robot with an Ethernet cable, then find the name of that wired
+interface (`ip -br link`, e.g. `enp3s0`, `eno1`, `enx...` for a USB adapter) and export it.
+The robot uses IPv6 link-local addresses, which need this interface name:
+
+```bash
+export HEXFELLOW_NET_INTERFACE=enp3s0      # your wired interface
+```
+
+```bash
+# 1. File-only check, opens no devices; must print "passed": true
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.cli \
+  --interactive-ik --no-camera --preflight \
+  --set deployment_config=configs/hardware/lab_robot/desktop.yaml \
+  --set timing.control_period_s=0.01 \
+  --output "runs/preflight_$(date +%Y%m%d_%H%M%S)"
+
+# 2. Real robot: motion area clear, someone at the physical E-stop
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.cli \
+  --interactive-ik --no-camera --execute --confirm-onsite-ready \
+  --set deployment_config=configs/hardware/lab_robot/desktop.yaml \
+  --set timing.control_period_s=0.01 \
+  --output "runs/interactive_real_$(date +%Y%m%d_%H%M%S)"
+```
+
+The research binding (`configs/hardware/lab_robot/research_release.json`) hashes the robot
+source and config files. Editing any of them makes preflight fail with "source binding
+mismatch"; that is intended. Do not edit the binding or disable the check to get past it.
+Simulation results do not qualify hardware safety.
 
 ## Tests
 

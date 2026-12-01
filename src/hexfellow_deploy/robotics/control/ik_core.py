@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -81,8 +81,8 @@ from .mit import (
 )
 from .command_limits import (
     DirectionalVelocityLimit, JointBoundaryGovernor, JointReferenceLimit,
-    MeasuredCollisionLimit, jerk_reaction_stopping_distance, joint_boundary_damper,
-    stopping_distance,
+    MeasuredCollisionLimit, delayed_stoppable_speed, jerk_reaction_stopping_distance,
+    joint_boundary_damper, stopping_distance,
 )
 from .qp_diagnostics import QPFailureSnapshot
 
@@ -1098,6 +1098,12 @@ class PinkIKCore:
             )
             for side, frame in TCP_FRAMES.items()
         }
+        self._base_keepout = None
+        self.last_base_keepout_clearance: float | None = None
+        self._base_reference: np.ndarray | None = None
+        self.base_reference_task: FrameTask | None = None
+        self.base_damping_task: WholeBodyDampingTask | None = None
+        self.arm_posture_scale = 1.0
         self.base_anchor_task: FrameTask | None = None
         if self.base_mode == "planar" and config.base_control_enabled:
             self.base_anchor_task = FrameTask(
@@ -2064,9 +2070,7 @@ class PinkIKCore:
         self.lift_damping_task.cost[1:] = (
             self._settling_blend * self.config.settled_arm_damping_cost
         )
-        self.arm_posture_task.cost = np.array(
-            arm_weights,
-        )
+        self.arm_posture_task.cost = self.arm_posture_scale * np.array(arm_weights)
 
 
     def _update_redundancy_allocation(self, targets: Mapping[str, pin.SE3], dt: float) -> None:
@@ -2331,6 +2335,17 @@ class PinkIKCore:
             current_base = self.configuration.get_transform_frame_to_world(BASE_FRAME)
             if self._base_anchor_target is None:
                 self._base_anchor_target = current_base.copy()
+            if self._base_reference is not None:
+                # Recommended base pose: the anchor rests on it instead of where the base
+                # parked, so a parked (high-cost) base follows it and an active base may leave it.
+                q = self.configuration.q
+                root = pin.SE3(pin.exp3(np.array([0., 0., q[2]])), np.array([q[0], q[1], 0.]))
+                x, y, yaw = self._base_reference
+                self._base_anchor_target = (
+                    pin.SE3(pin.exp3(np.array([0., 0., yaw])), np.array([x, y, 0.]))
+                    * root.actInv(current_base))
+                if self.base_reference_task is not None:
+                    self.base_reference_task.set_target(self._base_anchor_target.copy())
             reference = self._base_anchor_target
             if allocator.mode in PREDICTIVE_SHARE_MODES:
                 # Preserve the v3 ergonomic escape path in addition to the
@@ -2532,7 +2547,7 @@ class PinkIKCore:
             )
         )
         effective_arm_weights = np.asarray(arm_weights, dtype=float) * posture_activation
-        self.arm_posture_task.cost = effective_arm_weights
+        self.arm_posture_task.cost = self.arm_posture_scale * effective_arm_weights
 
         if allocator.mode != "continuous_v1":
             maximum_tracking_error = max(
@@ -2995,6 +3010,133 @@ class PinkIKCore:
         # Replacing it with measured TCP error regressed both saved grasps;
         # physical velocity feedback above remains active.
         return feedforward
+
+    def set_base_keepout(self, keepout) -> None:
+        """Hard keep-out for the planar base origin, or None to remove it.
+
+        ``keepout`` gives ``constraint(xy) -> (n, b)``: the half-plane
+        ``n @ p >= b`` on base x, y in the odometry frame, linearized at ``xy``
+        and never admitting a violation (``hexfellow_deploy.wiping.keepout``).
+        Each step bounds the closing speed toward it by the base's stoppable
+        speed for the remaining clearance, at both the measured base pose and
+        the integration origin.
+        """
+        if keepout is not None:
+            if self.base_mode != "planar" or not self.config.base_control_enabled:
+                raise ValueError("A base keep-out requires a controlled planar base")
+            if not callable(getattr(keepout, "constraint", None)):
+                raise ValueError("A base keep-out must provide constraint(xy) -> (normal, bound)")
+        self._base_keepout = keepout
+        self.last_base_keepout_clearance = None
+
+    def set_free_tool_roll(self, side: str, free: bool, roll_cost: float = 0.0) -> None:
+        """Loosen (or restore) the hand's rotation about its own z axis, e.g. for a round pad.
+
+        The hand task's orientation residual is in the hand's local axes, so this changes only the cost
+        on rotation about local z, to roll_cost; the other two axes, position and every hard limit are
+        unchanged. A small nonzero roll_cost keeps the roll from wandering fast.
+        """
+        if side not in self.frame_tasks:
+            raise ValueError(f"Unknown hand {side!r}")
+        if not (np.isfinite(roll_cost) and roll_cost >= 0):
+            raise ValueError("Tool roll cost must be finite and non-negative")
+        cost = np.asarray(self.frame_tasks[side].cost, dtype=float).copy()
+        cost[5] = roll_cost if free else self.config.orientation_cost
+        self.frame_tasks[side].cost = cost
+
+    def set_arm_posture_scale(self, scale: float = 1.0) -> None:
+        """Multiply the arm null-space posture cost, which only moves the arms where it leaves the hands
+        in place (the elbow swivel). Larger keeps the elbows nearer the rest pose."""
+        if not (np.isfinite(scale) and scale >= 0):
+            raise ValueError("Arm posture scale must be finite and non-negative")
+        self.arm_posture_scale = float(scale)
+
+    def set_arm_rest_pose(self, side: str, joints: Sequence[float], blend_s: float = 2.0) -> None:
+        """Replace one arm's rest pose for the null-space posture task, blending to it over blend_s."""
+        names = {"left": LEFT_ARM_JOINTS, "right": RIGHT_ARM_JOINTS}[side]
+        if len(joints) != 7 or not np.all(np.isfinite(joints)):
+            raise ValueError("Arm rest pose needs seven finite joint angles")
+        q = self.nominal_q.copy()
+        for name, value in zip(names, joints):
+            q[self.model.joints[self.model.getJointId(name)].idx_q] = value
+        if np.any(q < self.model.lowerPositionLimit) or np.any(q > self.model.upperPositionLimit):
+            raise ValueError("Arm rest pose is outside the controller's joint limits")
+        self.nominal_q = q
+        self._posture_transition = PostureTransition(self.configuration.q, q, blend_s)
+
+    def set_base_damping(self, linear_cost: float = 0.0, yaw_cost: float = 0.0) -> None:
+        """Soft cost on base x/y speed and yaw rate, so the base glides instead of chasing
+        every hand motion. Both zero removes it. Hard limits are unchanged."""
+        if not (np.isfinite(linear_cost) and np.isfinite(yaw_cost) and linear_cost >= 0 and yaw_cost >= 0):
+            raise ValueError("Base damping costs must be finite and non-negative")
+        if linear_cost == 0 and yaw_cost == 0:
+            if self.base_damping_task is not None:
+                self.tasks.remove(self.base_damping_task)
+                self.base_damping_task = None
+            return
+        if self.base_mode != "planar" or not self.config.base_control_enabled:
+            raise ValueError("Base damping requires a controlled planar base")
+        if self.base_damping_task is None:
+            self.base_damping_task = WholeBodyDampingTask(cost=0.0)
+            self.tasks.append(self.base_damping_task)
+        cost = np.zeros(self.model.nv)
+        cost[:2], cost[2] = linear_cost, yaw_cost
+        self.base_damping_task.cost = cost
+
+    def set_base_reference(self, xy_yaw, *, position_cost=200.0, yaw_cost=50.0) -> None:
+        """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None.
+
+        Two soft terms use it. The base anchor rests on it, so a parked base (high
+        anchor cost) is held on the reference instead of where it stopped. A
+        separate reference task with these constant costs keeps pulling the base
+        toward it while the allocator has the base engaged, outweighing the arm
+        posture preferences but not hand tracking. Hard limits, including a base
+        keep-out, still apply.
+        """
+        if xy_yaw is None:
+            self._base_reference = None
+            if self.base_reference_task is not None:
+                self.tasks.remove(self.base_reference_task)
+                self.base_reference_task = None
+            return
+        if self.base_mode != "planar" or self.base_anchor_task is None:
+            raise ValueError("A base reference requires a controlled planar base")
+        value = np.asarray(xy_yaw, dtype=float)
+        if value.shape != (3,) or not np.all(np.isfinite(value)):
+            raise ValueError("Base reference must be a finite (x, y, yaw)")
+        if not (np.isfinite(position_cost) and np.isfinite(yaw_cost) and position_cost >= 0 and yaw_cost >= 0):
+            raise ValueError("Base reference costs must be finite and non-negative")
+        if self.base_reference_task is None:
+            self.base_reference_task = FrameTask(
+                BASE_FRAME, position_cost=[position_cost, position_cost, 0.0],
+                orientation_cost=[0.0, 0.0, yaw_cost], lm_damping=self.config.frame_lm_damping,
+                gain=self.config.base_anchor_gain)
+            self.base_reference_task.set_target(self.configuration.get_transform_frame_to_world(BASE_FRAME))
+            self.tasks.append(self.base_reference_task)
+        else:
+            self.base_reference_task.cost = np.array([position_cost, position_cost, 0.0, 0.0, 0.0, yaw_cost])
+        self._base_reference = value.copy()
+
+    def _base_keepout_limit(self, measured_q, measured_velocity, reaction_s):
+        rows, clearances = [], []
+        for q in (measured_q, self.configuration.q):
+            normal, bound = self._base_keepout.constraint(np.asarray(q[:2], dtype=float))
+            normal = np.asarray(normal, dtype=float)
+            if normal.shape != (2,) or not np.isclose(np.linalg.norm(normal), 1.0) or not np.isfinite(bound):
+                raise ValueError("Base keep-out returned an invalid constraint")
+            row = np.zeros(self.model.nv)
+            row[:2] = normal  # base x, y are odometry-frame prismatic coordinates
+            rows.append(row)
+            clearances.append(float(normal @ q[:2] - bound))
+        clearance = np.asarray(clearances)
+        self.last_base_keepout_clearance = float(clearance.min())
+        base = self.config.base
+        speed = delayed_stoppable_speed(
+            np.maximum(clearance, 0.0), base.linear_velocity_limit, base.linear_acceleration_limit,
+            base.linear_jerk_limit, max(reaction_s, 1e-6))
+        return DirectionalVelocityLimit(
+            np.asarray(rows), clearance, measured_velocity, reaction_s,
+            labels=("base_keepout:measured", "base_keepout:reference"), maximum_closing_speed=speed)
 
     def step(
         self,
@@ -3500,6 +3642,14 @@ class PinkIKCore:
                     resolved_measured_velocity if resolved_measured_velocity is not None else self._last_velocity,
                     self._last_velocity, self._last_acceleration, reaction_s,
                     self._feedback_position_uncertainty, dt,
+                ))
+            if self._base_keepout is not None:
+                # Hard planar keep-out (e.g. around a table). Kept in the hard
+                # problem so braking retries cannot drive the base inside it.
+                measured_collision_limits.append(self._base_keepout_limit(
+                    raw_measured_q,
+                    resolved_measured_velocity if resolved_measured_velocity is not None else self._last_velocity,
+                    reaction_s,
                 ))
             if isinstance(self.lift_damping_task, TrackingDampingTask):
                 # A position servo can still be travelling after the reference

@@ -1,0 +1,16 @@
+# Right hand draws 6 cm circles while drifting 1.2 m forward, well beyond arm reach, so the base has to
+# carry it; then it comes back. Positions are relative to each hand's start (world axes: x forward,
+# y left, z up). See docs/TRAJECTORIES.md.
+name: moving_circle
+frame: start
+hands:
+  right:
+    - {type: hold, duration: 1.0}
+    - {type: line, by: [0.0, 0.0, -0.10], duration: 2.0}
+    - {type: circle, radius: 0.06, normal: [0, 0, 1], turns: 8, duration: 24.0, ramp: 1.5, drift: [1.2, 0.0, 0.0]}
+    - {type: line, to: [0.0, 0.0, 0.0], duration: 12.0}
+  left: hold
+options:
+  # The left target is 'hold' (fixed in the world); holding it relative to the base instead keeps the
+  # left arm still while the base drives away.
+  idle_arm: hold_in_base

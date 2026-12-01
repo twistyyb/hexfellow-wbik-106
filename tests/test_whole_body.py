@@ -196,3 +196,68 @@ def test_base_stays_parked_for_small_linked_drags_and_drives_for_large_ones(tmp_
         assert (travel > .15) if moves else (travel < .002)
     finally:
         plant.close()
+
+
+@pytest.mark.parametrize("keepout", [False, True])
+def test_table_keepout_stops_the_base_short_of_the_table(tmp_path, keepout):
+    """Hand targets pushed 1 m forward, through the table: without the keep-out the base drives
+    into it; with it the base stops at the margin, without a fault, and the hands fall short."""
+    from hexfellow_deploy.wiping.keepout import TableKeepOut
+    from hexfellow_deploy.wiping.table import TABLE_CONFIG
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", True, None,
+                                           TABLE_CONFIG, keepout_margin=.05 if keepout else None)
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        start = dict(loop.targets)
+        # Scored with simulator truth; the controller sees only odometry.
+        score = TableKeepOut.from_config(.399, 0.)
+        worst = np.inf
+        for i in range(int(6. / dt)):
+            shift = 1. * script._smooth(i * dt, 3.)
+            loop.targets = {s: (p + [shift, 0., 0.], r) for s, (p, r) in start.items()}
+            loop.tick()
+            worst = min(worst, score.clearance(script.planar_pose(plant.data)[:2]))
+        assert loop.faults == 0
+        report = loop.adapter.report["base_keepout"]
+        if keepout:
+            assert worst > .04
+            assert report["margin_m"] == .05 and report["footprint_radius_m"] == pytest.approx(.399, abs=.002)
+            assert loop.adapter.core.last_base_keepout_clearance >= -1e-3
+            assert min(e[0] for e in loop.errors().values()) > 300.   # targets unreachable, not chased
+        else:
+            assert worst < -.1
+            assert report is None
+    finally:
+        plant.close()
+
+
+def test_base_keepout_needs_a_constraint(tmp_path):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    try:
+        with pytest.raises(ValueError, match="constraint"):
+            make_adapter().core.set_base_keepout(object())
+    finally:
+        plant.close()
+
+
+def test_base_follows_a_soft_reference_while_the_hands_hold_still(tmp_path):
+    script = _script()
+    make_adapter, plant, dt = script.build(tmp_path, script.WHOLE_BODY_PROFILE, "nominal", whole_body=True)
+    try:
+        loop = script.Loop(make_adapter, plant, dt, whole_body=True)
+        start = script.planar_pose(plant.data)
+        goal = start + [0., .15, np.radians(10.)]
+        for i in range(int(6. / dt)):
+            loop.adapter.set_base_reference(start + script._smooth(i * dt, 3.) * (goal - start))
+            loop.tick()
+        assert loop.faults == 0
+        base = script.planar_pose(plant.data)
+        assert np.linalg.norm(base[:2] - goal[:2]) < .02 and abs(base[2] - goal[2]) < np.radians(2.)
+        assert max(e[0] for e in loop.errors().values()) < 10.     # soft: it costs the hands a few mm
+        core = loop.adapter.core
+        loop.adapter.set_base_reference(None)
+        assert core.base_reference_task not in core.tasks
+    finally:
+        plant.close()

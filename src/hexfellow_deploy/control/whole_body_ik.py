@@ -57,7 +57,7 @@ class WholeBodyPinkIK(UMIPinkIK):
     """Reuses UMIPinkIK's target handling (track, hold, timing checks); replaces its state model."""
 
     def __init__(self, kinematics, config_path=DEFAULT_CONFIG, *, runtime_effort_limits_nm=None,
-                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1):
+                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1, base_keepout=None):
         try:
             import _hexfellow_collision_kernel as native
         except ImportError as error:
@@ -90,6 +90,7 @@ class WholeBodyPinkIK(UMIPinkIK):
                               runtime_velocity_bounds=bounds,
                               runtime_effort_limits_nm=runtime_effort_limits_nm,
                               measured_pose_tracking=settings["measured_pose_tracking"])
+        self.core.set_base_keepout(base_keepout)
         model = self.core.model
         if model.nq != len(JOINTS) + 3 or model.nv != len(JOINTS) + 3:
             raise RuntimeError("Whole-body model must have three base and fifteen encoder coordinates")
@@ -129,6 +130,9 @@ class WholeBodyPinkIK(UMIPinkIK):
             "maximum_odometry_age_s": self.maximum_odometry_age_s,
             "policy_T_umi_tcp": {side: pose.homogeneous.tolist() for side, pose in self.policy_T_umi.items()},
             "self_collision_enabled": config.self_collision_enabled,
+            "base_keepout": None if base_keepout is None else dict(
+                polygon_odometry_xy=np.asarray(base_keepout.polygon()).tolist(),
+                footprint_radius_m=base_keepout.radius_m, margin_m=base_keepout.margin_m),
         }
 
     def vector(self, values, base):
@@ -172,6 +176,43 @@ class WholeBodyPinkIK(UMIPinkIK):
         if not self.tracking_requested:
             self.core.request_stop()
 
+    def set_base_reference(self, xy_yaw, **costs):
+        """Soft recommended base pose (odometry x, y, yaw) for the next steps, or None."""
+        self.core.set_base_reference(xy_yaw, **costs)
+
+    def set_free_pad_roll(self, side, free, roll_cost=0.):
+        """Loosen the pad's rotation about its own axis to roll_cost (the pad frame shares the IK hand
+        frame's z axis)."""
+        if not np.allclose(self.policy_T_umi[side].rotation, np.eye(3), atol=1e-9):
+            raise RuntimeError("Free pad roll needs the pad and IK hand frames to share their z axis")
+        self.core.set_free_tool_roll(side, free, roll_cost)
+
+    def set_arm_posture_scale(self, scale=1.):
+        """Scale the pull of both arms toward their rest pose, within the hands' null space."""
+        self.core.set_arm_posture_scale(scale)
+
+    def set_arm_rest_pose(self, side, joints):
+        """Pose the arm is pulled toward where the hand leaves it free (joint angles, rad)."""
+        self.core.set_arm_rest_pose(side, joints)
+
+    def set_base_damping(self, linear_cost=0., yaw_cost=0.):
+        """Soft cost on base speed and yaw rate so the base glides; both zero turns it off."""
+        self.core.set_base_damping(linear_cost, yaw_cost)
+
+    def reference_pad_poses(self):
+        """Pad-centre poses (odometry frame) of the IK's own current reference, not a measurement."""
+        model, data = self.core.model, self.data
+        self.pin.framesForwardKinematics(model, data, self.core.configuration.q)
+        return {s: data.oMf[i] * self.policy_T_umi[s].inverse() for s, i in self.frame_ids.items()}
+
+    def base_estimate_pose(self):
+        """Latest base (x, y, yaw) estimate used by the IK, odometry frame."""
+        return np.asarray(self.last_base_state["pose"], dtype=float)
+
+    def base_estimate_velocity(self):
+        """Latest base velocity estimate (vx, vy, wz), odometry frame."""
+        return np.asarray(self.last_base_state["velocity_world"], dtype=float)
+
     def step(self, measured, odometry=None):
         """Returns (joint references, body-frame base velocity, diagnostics)."""
         validate_sensor_packet(measured)
@@ -201,4 +242,7 @@ class WholeBodyPinkIK(UMIPinkIK):
                                 odometry=dict(odometry))
         joints = {n: float(result.positions[i]) for n, i in self.indices.items()}
         base_command = np.zeros(3) if result.base is None else np.asarray(result.base.velocity_body, dtype=float)
+        record = getattr(self.base_estimate, "record_command", None)
+        if record is not None and result.base is not None:
+            record(control_timestamp, np.asarray(result.base.velocity_world, dtype=float))
         return joints, base_command.tolist(), result.diagnostics

@@ -1,0 +1,14 @@
+# Wipe lap with the right elbow held down and out (65-75 deg from straight down) instead of flipping up on
+# every stroke, a 0.23 m band (the two long-side passes still meet on the 0.5 m table) and 6 s corners.
+# Sim, full lap: 240 s, no faults, 98.4% coverage, right hand 14 mm peak, 2.4 mm RMS.
+name: wipe_lap_elbow_down
+source: wipe_lap
+wipe_lap: {pattern: zigzag, sides: 4, stroke_period_s: 4.0, band: [0.03, 0.23], corner_s: 6, lead_in_s: 10.0}
+options:
+  right_arm_rest_rad: [-1.729, 0.66, -1.338, 1.703, 1.748, -0.671, 0.718]
+  arm_posture_scale: 5
+  base_reference_cost: 1000
+  base_reference_yaw_cost: 500
+  base_damping_linear: 1000
+  base_damping_yaw: 500
+  idle_arm: hold_in_base

@@ -45,6 +45,12 @@ table (evaluation only; the truth never enters the estimate).
   .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table
   .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --sense-table --headless 0
 
+With --wipe (or --trajectory), --sense-table then plans around sensed_table.yaml instead of the nominal
+table: the keep-out, the wiping lap (starting on the side the robot is outside of, from its odometry
+pose) and the recommended base trajectory. Headless, use scripts/run_trajectory.py --sense-table.
+
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table --wipe --sides 1
+
 --cubes N (needs --table) puts N 5 cm cubes on the table at random, seeded with
 --cube-seed, clear of the edges, the markers and each other. --cube X Y puts one
 at X, Y metres in the table frame (origin at the tabletop centre, x away from
@@ -120,7 +126,11 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 # --------------------------------------------------------------------------- setup
 def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
-          cubes=()):
+          keepout_margin=None, arm_velocity_limit=None, cubes=(), under_table=False):
+    """keepout_margin: with whole_body and a table, the IK keeps the base outside the table inflated by
+    the base footprint radius plus this margin (m); None turns the keep-out off. under_table: let the chassis
+    go under the tabletop; only the column (what is at tabletop height) stays out, and the chassis keeps
+    clear of the legs."""
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -133,28 +143,63 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     settings = dict(measured_pose_tracking=False, arm_velocity_limit_rad_s='profile', lift_velocity_limit_m_s=.025)
     if whole_body:   # the shipped whole-body adapter settings, including its arm speed cap
         settings = yaml.safe_load(WHOLE_BODY_CONFIG.read_text())
+    if arm_velocity_limit is not None:   # e.g. a trajectory's arm_speed_cap_rad_s
+        settings['arm_velocity_limit_rad_s'] = float(arm_velocity_limit)
     adapter_config.write_text(yaml.safe_dump(dict(settings, motion_profile=str(profile_path))))
     kinematics = Kinematics(URDF, load_assembly(ASSEMBLY))
     adapter_type = WholeBodyPinkIK if whole_body else UMIPinkIK
 
+    planning = {}   # 'keepout', set below once the plant exists; read when the adapter is made
+
     def make_adapter():
-        return adapter_type(kinematics, adapter_config)
+        if planning.get('keepout') is None:
+            return adapter_type(kinematics, adapter_config)
+        return adapter_type(kinematics, adapter_config, base_keepout=planning['keepout'])
+    make_adapter.plan_keepout = None
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
+    scene = yaml.safe_load(scene_path.read_text())
+    if whole_body:
+        # Match the IK's base: a full lap turns the base past 180 degrees, faster than the scene's 0.25 rad/s.
+        scene['robot']['base_bounds']['yaw_rad'] = [-2 * np.pi, 2 * np.pi]
+        # The scene's x range starts at -1 m, a wall a lap around a table beside the robot runs into.
+        scene['robot']['base_bounds']['x_m'] = [-9., 9.]
+        scene['robot']['base_actuation']['angular_velocity_limit_rad_s'] = config.base.angular_velocity_limit
     if table:
         from hexfellow_deploy.wiping.table import table_entity
-        scene = yaml.safe_load(scene_path.read_text())
         scene['entities'].append(table_entity(output, table))
         if cubes:
             from hexfellow_deploy.wiping.obstacles import cube_assemblies, write_cube_truth
             assemblies = cube_assemblies(table, cubes)
             scene.setdefault('assemblies', []).extend(assemblies)
             write_cube_truth(output / 'cubes.yaml', table, cubes, assemblies)
-        scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
+    scene_path.write_text(yaml.safe_dump(scene, sort_keys=False))
     plant = SimulationPlant(scene_path, output / 'plant', profile=profile, odometry=odometry,
                             effort_limits=profile.mit_servo.torque_limit_nm, realtime=False)
     plant.acquire()
     mujoco.mj_forward(plant.model, plant.data)
+    if whole_body and table and keepout_margin is not None:
+        from hexfellow_deploy.wiping.footprint import base_footprint_radius, base_radius_between
+        from hexfellow_deploy.wiping.keepout import TableKeepOut, UnderTableKeepOut
+        from hexfellow_deploy.wiping.table import TOP_THICKNESS_M
+        # Robot geometry and the nominal table description; no simulator pose truth.
+        surface = yaml.safe_load(Path(table).read_text())['table']['surface_height_m']
+        origin = planar_pose(plant.data)[:2]
+        radius = base_footprint_radius(plant.model, plant.data, surface, origin)
+        column = base_radius_between(plant.model, plant.data, surface - TOP_THICKNESS_M - .02, surface + .02, origin)
+
+        def plan_keepout(table_path):
+            """Keep the base out of this table description, nominal or sensed, from the next adapter on."""
+            planning['keepout'] = (UnderTableKeepOut.from_config(column, radius, keepout_margin, path=table_path)
+                                   if under_table else TableKeepOut.from_config(radius, keepout_margin, path=table_path))
+            return planning['keepout']
+        plan_keepout(table)
+        make_adapter.plan_keepout = plan_keepout
+        if under_table:
+            print(f'Base keep-out under the table: column radius {column:.3f} m off the table, chassis radius '
+                  f'{radius:.3f} m off the legs, margin {keepout_margin:.3f} m', flush=True)
+        else:
+            print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
     return make_adapter, plant, dt
 
 
@@ -211,12 +256,19 @@ class Loop:
         self.solve_ms = 0.
         self.base_command = np.zeros(3)
         self.last_command = None     # (command, mit) of the last good tick
+        # Optional trajectory velocities sent with the targets: ({side: body twist}, {side: body acceleration}).
+        self.target_derivatives = None
+        # Called with each new adapter (startup and fault reset), e.g. to apply trajectory options.
+        self.configure_adapter = None
         self.start_controller()
 
     def start_controller(self):
         """Fresh controller seeded from the measured state (startup and fault reset)."""
         self.reset_targets()
+        self.target_derivatives = None
         self.adapter = self.make_adapter()
+        if self.configure_adapter is not None:
+            self.configure_adapter(self.adapter)
         self.adapter.track(self.adapter_targets())
         if self.whole_body:
             self.adapter.initialize_reference(packet(self.plant.read()), self.plant.read_odometry())
@@ -261,7 +313,12 @@ class Loop:
                 self.plant.advance(self.dt)
             return
         measured = self.plant.read()
-        self.adapter.track(self.adapter_targets())
+        if self.target_derivatives is None:
+            self.adapter.track(self.adapter_targets())
+        else:
+            twists, accelerations = self.target_derivatives
+            self.adapter.track(self.adapter_targets(), body_twists=twists, body_accelerations=accelerations,
+                               sample_timestamp_s=measured['timestamp_s'])
         began = time.perf_counter()
         try:
             if self.whole_body:
@@ -276,6 +333,7 @@ class Loop:
             self.status = 'FAULT (press R to reset)' if self.auto_reset_s is None else 'FAULT (auto-reset)'
             print(f'IK fault: {error}', flush=True)
             self.reset_targets()
+            self.target_derivatives = None
             self.hold_base()
             if self.step_index > 0:
                 self.plant.advance(self.dt)
@@ -389,6 +447,159 @@ def planar_pose_from(frame):
     return float(np.arctan2(frame[1][1, 0], frame[1][0, 0]))
 
 
+# --------------------------------------------------------------------------- trajectories
+class TrajectoryPlayback:
+    """Plays a trajectory into a Loop: hand targets with velocities, and the base reference, every tick.
+
+    Call before_tick() before loop.tick() and after_tick() after it. Time stops while paused or faulted.
+    """
+
+    def __init__(self, loop, trajectory, options, reference=None, name='trajectory'):
+        from hexfellow_deploy.trajectory.follow import TrajectoryFollower
+        self.loop, self.trajectory, self.options, self.reference, self.name = loop, trajectory, options, reference, name
+        self.follower = TrajectoryFollower(trajectory, options, loop.odometry_frame)
+        self.time, self.paused = 0., False
+        loop.configure_adapter = self.configure
+        self.configure(loop.adapter)
+
+    def configure(self, adapter):
+        """Applied to every new controller: startup and each fault reset."""
+        options = self.options
+        adapter.set_base_damping(options.base_damping_linear, options.base_damping_yaw)
+        adapter.set_free_pad_roll('right', options.free_pad_roll, options.pad_roll_cost)
+        adapter.set_arm_posture_scale(options.arm_posture_scale)
+        if options.right_arm_rest_rad is not None:
+            adapter.set_arm_rest_pose('right', options.right_arm_rest_rad)
+        if options.delay_compensation:
+            from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
+            adapter.base_estimate = PredictedBaseEstimate(options.assumed_odometry_delay_s)
+        self.follower.left_in_base = None
+
+    @property
+    def done(self):
+        return self.time >= self.trajectory.duration
+
+    def before_tick(self):
+        if self.paused or self.loop.fault is not None:
+            self.loop.target_derivatives = None
+            return
+        poses, twists, accelerations = self.follower.targets(self.time, self.loop.adapter)
+        self.loop.targets = poses
+        self.loop.target_derivatives = None if twists is None else (twists, accelerations)
+        if self.reference is not None:
+            self.loop.adapter.set_base_reference(self.reference(min(self.time, self.trajectory.duration)),
+                                                 position_cost=self.options.base_reference_cost,
+                                                 yaw_cost=self.options.base_reference_yaw_cost)
+
+    def after_tick(self):
+        if not self.paused and self.loop.fault is None:
+            self.time += self.loop.dt
+
+    def path_ahead(self, side='right', seconds=6., step=.1):
+        """Upcoming target positions, for drawing."""
+        times = self.time + np.arange(0., seconds + step / 2, step)
+        return [self.trajectory.sample(min(t, self.trajectory.duration))[side].position for t in times]
+
+
+def trajectory_options(source, **overrides):
+    """(document, FollowOptions) for a trajectory file or document, with command-line overrides. Read
+    before building the controller, since some options (the arm speed cap) shape it."""
+    from hexfellow_deploy.trajectory import FollowOptions
+    document = source if isinstance(source, dict) else yaml.safe_load(Path(source).read_text())
+    return document, FollowOptions.from_dict(document.get('options')).updated(**overrides)
+
+
+def load_playback(loop, source, table=None, baseline=None, baseline_settings=None, **overrides):
+    """source: a trajectory YAML path or an already parsed document; for a wiping lap, its optional
+    base_reference: section sets BaseReferenceSettings (e.g. behind_m). table: the table description to plan
+    around, nominal or sensed. overrides: FollowOptions fields (None leaves the file's value). With
+    base_reference on, wiping laps use Eva's recommended base trajectory and other trajectories one
+    computed from the hand path. Both start from the base's odometry pose, never simulator truth.
+    baseline: 'drive-stop-wipe' or 'base-locked' replays a wiping lap with the base parked while the hand
+    wipes (wiping/baselines.py)."""
+    from hexfellow_deploy.trajectory import trajectory_from_spec
+    document, options = trajectory_options(source, **overrides)
+    keepout = loop.adapter.core._base_keepout
+    base = np.asarray(loop.plant.read_odometry()['odom'], dtype=float)
+    if baseline is not None:
+        from hexfellow_deploy.wiping import baselines
+        from hexfellow_deploy.wiping.table import TABLE_CONFIG
+        settings = baseline_settings or baselines.BaselineSettings()
+        document = baselines.baseline_document(baseline, document, table or TABLE_CONFIG, settings)
+        trajectory, reference, wiping = baselines.baseline(
+            baseline, trajectory_from_spec(document, dict(loop.targets), table, base_xy_yaw=base), base,
+            keepout, baselines.lap_parameters(document), settings)
+        options = options.updated(base_reference_cost=settings.lock_cost, base_reference_yaw_cost=settings.lock_cost / 2)
+        playback = TrajectoryPlayback(loop, trajectory, options, reference, f"{document.get('name', 'wipe')}_{baseline}")
+        playback.wiping = wiping
+        return playback
+    trajectory = trajectory_from_spec(document, dict(loop.targets), table, base_xy_yaw=base)
+    reference = None
+    if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
+        from hexfellow_deploy.wiping.base_reference import BaseReferenceSettings, base_reference
+        reference = base_reference(trajectory, base, keepout, BaseReferenceSettings(**document.get('base_reference', {})))
+    elif options.base_reference:
+        from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+        reference = auto_base_reference(trajectory, base, window_s=options.base_reference_window_s,
+                                        lead_s=options.base_reference_lead_s, keepout=keepout)
+    name = document.get('name') or (Path(source).stem if not isinstance(source, dict) else 'trajectory')
+    return TrajectoryPlayback(loop, trajectory, options, reference, name)
+
+
+def add_option_arguments(parser):
+    """Command-line overrides for FollowOptions; unset flags keep the trajectory file's values."""
+    group = parser.add_argument_group('trajectory options (override the file\'s options: section)')
+    group.add_argument('--feedforward', action=argparse.BooleanOptionalAction, default=None,
+                       help='send trajectory velocities and accelerations with each pose')
+    group.add_argument('--free-pad-roll', action=argparse.BooleanOptionalAction, default=None,
+                       help='let the right pad turn freely about its own axis')
+    group.add_argument('--pad-roll-cost', type=float, default=None, metavar='COST',
+                       help='with --free-pad-roll, the remaining cost on the pad roll (default 0.5; normal 2.1)')
+    group.add_argument('--idle-arm', choices=['trajectory', 'hold_in_base'], default=None,
+                       help="left arm: follow the trajectory, or hold still relative to the base")
+    group.add_argument('--base-damping', type=float, nargs=2, metavar=('LINEAR', 'YAW'), default=None,
+                       help='damp base speed and yaw rate so it glides (0 0 = off)')
+    group.add_argument('--arm-speed-cap', type=float, default=None, metavar='RAD_S',
+                       help='arm joint speed cap for this trajectory (default 1.2 from the adapter config)')
+    group.add_argument('--arm-posture-scale', type=float, default=None, metavar='X',
+                       help='multiply the pull of the arms toward their rest pose (elbow down); 1 = profile')
+    group.add_argument('--delay-compensation', action=argparse.BooleanOptionalAction, default=None,
+                       help='predict the base pose over the odometry delay from commanded velocity')
+    group.add_argument('--assumed-delay', type=float, default=None, metavar='S',
+                       help='with --delay-compensation, assume this odometry delay instead of report timestamps')
+    group.add_argument('--base-reference', action=argparse.BooleanOptionalAction, default=None,
+                       help='guide the base with a soft reference (wiping: recommended trajectory; else from the hand path)')
+    group.add_argument('--reference-costs', type=float, nargs=2, metavar=('POSITION', 'YAW'), default=None,
+                       help='how strongly the base follows its reference (default 200 50)')
+    group.add_argument('--reference-window', type=float, default=None, metavar='S',
+                       help='hand-path base reference: averaging window, s')
+    group.add_argument('--reference-lead', type=float, default=None, metavar='S',
+                       help='hand-path base reference: look this far ahead, s')
+
+
+def option_overrides(args):
+    damping = args.base_damping or (None, None)
+    reference_costs = args.reference_costs or (None, None)
+    return dict(feedforward=args.feedforward, free_pad_roll=args.free_pad_roll, pad_roll_cost=args.pad_roll_cost,
+                idle_arm=args.idle_arm,
+                base_damping_linear=damping[0], base_damping_yaw=damping[1],
+                arm_speed_cap_rad_s=args.arm_speed_cap, arm_posture_scale=args.arm_posture_scale,
+                delay_compensation=args.delay_compensation, assumed_odometry_delay_s=args.assumed_delay,
+                base_reference=args.base_reference, base_reference_cost=reference_costs[0],
+                base_reference_yaw_cost=reference_costs[1], base_reference_window_s=args.reference_window,
+                base_reference_lead_s=args.reference_lead)
+
+
+def wipe_document(pattern, sides, lead_in_s=10.):
+    """--wipe: the lap with a 10 s lead-in, so the base moves to its first pose at about 0.13 m/s
+    instead of 0.36 m/s with wipe_lap's own 4 s. The left arm holds still relative to the base: wipe_lap's
+    left target sits behind the base when the robot starts away from the first side (after sensing, or
+    beside another side), and on the nominal start holding it is slightly better too."""
+    return {'name': f'wipe_{pattern}_{sides}', 'source': 'wipe_lap',
+            'wipe_lap': {'pattern': pattern, 'sides': sides, 'lead_in_s': lead_in_s},
+            'options': {'idle_arm': 'hold_in_base'}}
+
+
 def add_motion_references(display_path, base_start):
     """Display-only references for seeing the base move: a 0.5 m floor grid, short
     posts every metre, a marker at the start pose and a heading arrow on the base.
@@ -434,22 +645,34 @@ class BaseTrail:
         self.spacing, self.max_points = spacing_m, max_points
         self.points = []
 
+    def __init__(self, spacing_m=.03, max_points=1500, height=.012, color=(.2, .9, .4, .9), width=.008):
+        self.spacing, self.max_points = spacing_m, max_points
+        self.height, self.color, self.width = height, np.array(color, dtype=np.float32), width
+        self.points = []
+
     def update(self, position):
-        point = np.array([position[0], position[1], .012])
+        point = np.array([position[0], position[1], self.height if self.height is not None else position[2]])
         if not self.points or np.linalg.norm(point - self.points[-1]) >= self.spacing:
             self.points.append(point)
             del self.points[:-self.max_points]
 
     def draw(self, scene):
-        scene.ngeom = 0
-        for start, end in zip(self.points, self.points[1:]):
-            if scene.ngeom >= scene.maxgeom:
-                break
-            geom = scene.geoms[scene.ngeom]
-            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9),
-                                np.array([.2, .9, .4, .9], dtype=np.float32))
-            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, .008, start, end)
-            scene.ngeom += 1
+        draw_polyline(scene, self.points, self.color, self.width)
+
+
+def draw_polyline(scene, points, color, width):
+    """Appends capsules joining the points to a user scene (callers reset scene.ngeom once per frame)."""
+    color = np.asarray(color, dtype=np.float32)
+    for start, end in zip(points, points[1:]):
+        if scene.ngeom >= scene.maxgeom:
+            break
+        if np.linalg.norm(np.asarray(end) - start) < 1e-6:
+            continue
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), color)
+        mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, width, np.asarray(start, float),
+                             np.asarray(end, float))
+        scene.ngeom += 1
 
 
 # --------------------------------------------------------------------------- table sensing
@@ -706,6 +929,14 @@ def look_trajectory(start_targets, backoff_m, move_s=6., hold_s=2.):
     return trajectory, move_s + hold_s
 
 
+def plan_around_table(loop, table_path):
+    """Move the keep-out to a new table description (e.g. sensed_table.yaml) and restart the controller
+    with it. Load the wiping playback from the same description afterwards."""
+    if loop.make_adapter.plan_keepout is not None:
+        loop.make_adapter.plan_keepout(table_path)
+        loop.start_controller()
+
+
 def run_sensing_headless(loop, sensing, backoff_m, rate_hz=5.):
     trajectory, duration = look_trajectory(dict(loop.targets), backoff_m)
     every = max(1, round(1. / (rate_hz * loop.dt)))
@@ -801,11 +1032,16 @@ def run_sense_wipe_headless(loop, sensing, sequence, coverage, rate_hz=5.):
 
 
 LINK_KEY = ord('9')   # every letter is already a MuJoCo viewer shortcut
+PAUSE_KEY = ord('8')
+PATH_AHEAD_COLOR = (1., .55, .1, .9)     # upcoming right-hand target path
+HAND_TRACE_COLOR = (.25, .6, 1., .8)     # where the right pad actually went
 
 
-def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=None,
-               head_camera=None, head_camera_fps=30., sensing=None, sensing_rate_hz=5.,
-               trajectory_s=None):
+def run_viewer(loop, output, linked=False, playback=None, speed=1., coverage=None, trajectory=None,
+               head_camera=None, head_camera_fps=30., sensing=None, sensing_rate_hz=5., trajectory_s=None,
+               after_sensing=None):
+    """playback: a TrajectoryPlayback. trajectory: a scripted function t -> targets (None when over),
+    used by --sense-table. after_sensing: called once the table is sensed; returns the playback to run next."""
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -815,6 +1051,7 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
     handle_side = {model.body(f'{s}_drag_target').id: s for s in SIDES}
     handle_ids = set(handle_side)
     trail = BaseTrail()
+    hand_trace = BaseTrail(spacing_m=.01, max_points=3000, height=None, color=HAND_TRACE_COLOR, width=.004)
     quat = np.zeros(4)
 
     def write_handles():
@@ -870,6 +1107,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                 if key == LINK_KEY:
                     linked = not linked
                     print(f'Targets {"linked" if linked else "independent"}', flush=True)
+                if key == PAUSE_KEY and playback is not None:
+                    playback.paused = not playback.paused
+                    print(f'Trajectory {"paused" if playback.paused else "resumed"} at {playback.time:.1f} s', flush=True)
                 if key in (32, ord('R')):
                     loop.reset()
                     with viewer.lock():
@@ -882,18 +1122,25 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                     read_handles(handle_side[viewer.perturb.select])
                 else:
                     viewer.perturb.active = 0   # only the red handles are draggable
-                if trajectory is not None and loop.fault is None:
+                if playback is not None:
+                    playback.before_tick()
+                elif trajectory is not None and loop.fault is None:
                     targets = trajectory(tick * loop.dt)
                     if targets is not None:     # None: the scripted motion is over; drags work again
                         loop.targets = targets
             loop.tick()
+            if playback is not None:
+                playback.after_tick()
             tick += 1
+            hand_now = site_world(loop.plant.data, 'right')[0]
             if coverage is not None:
-                coverage.update(site_world(loop.plant.data, 'right')[0])
+                coverage.update(hand_now)
+            if playback is not None:
+                hand_trace.update(hand_now)
             if head_camera is not None and time.perf_counter() >= next_camera:
                 head_camera.send(loop.plant.data.qpos)
                 next_camera = time.perf_counter() + camera_period
-            if sensing is not None and time.perf_counter() >= next_sense:
+            if sensing is not None and playback is None and time.perf_counter() >= next_sense:
                 sensing.request()
                 next_sense = time.perf_counter() + 1. / max(sensing_rate_hz, 1e-3)
                 next_camera = time.perf_counter() + camera_period
@@ -903,11 +1150,15 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
             if sensing is not None and not saved and trajectory_s is not None and tick * loop.dt > trajectory_s + .5:
                 sensing.save()
                 saved = True
+                if after_sensing is not None:
+                    playback, trajectory = after_sensing(), None
+                    hand_trace = BaseTrail(spacing_m=.01, max_points=3000, height=None, color=HAND_TRACE_COLOR, width=.004)
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
                     show_plant()
                     write_handles()
+                    viewer.user_scn.ngeom = 0
                     if loop.whole_body:     # keep the camera on the robot as it drives
                         base_now = data.body(BASE).xpos.copy()
                         viewer.cam.lookat[:2] += (base_now - followed_base)[:2]
@@ -916,6 +1167,9 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                         trail.draw(viewer.user_scn)
                     if coverage is not None:
                         coverage.draw(viewer.user_scn)
+                    if playback is not None:
+                        draw_polyline(viewer.user_scn, playback.path_ahead(), PATH_AHEAD_COLOR, .005)
+                        hand_trace.draw(viewer.user_scn)
                     if sensing is not None:
                         sensing.draw(viewer.user_scn)
                 lines = (f'IK: {loop.status}  (solve {loop.solve_ms:.1f} ms, faults {loop.faults})\n'
@@ -928,17 +1182,28 @@ def run_viewer(loop, output, linked=False, trajectory=None, speed=1., coverage=N
                               f'\nBase command: {np.hypot(vx, vy):.2f} m/s  {np.degrees(wz):+.0f} deg/s')
                 if coverage is not None:
                     lines += f'\nTable covered: {100 * coverage.fraction:.1f}%'
+                if playback is not None:
+                    o = playback.options
+                    lines += (f'\nTrajectory {playback.name}: {playback.time:.1f} / {playback.trajectory.duration:.1f} s'
+                              f'{"  PAUSED (8)" if playback.paused else ""}'
+                              f'\nOptions: feedforward {"on" if o.feedforward else "off"}, '
+                              f'pad roll {"free" if o.free_pad_roll else "fixed"}, left arm {o.idle_arm}, '
+                              f'base damping {o.base_damping_linear:g}/{o.base_damping_yaw:g}, '
+                              f'delay comp {"on" if o.delay_compensation else "off"}, '
+                              f'base ref {"on" if playback.reference is not None else "off"}')
                 if hasattr(trajectory, 'phase'):
                     lines += f'\nPhase: {trajectory.phase(tick * loop.dt)}'
                 if sensing is not None:
                     lines += sensing.text()
+                controls = (f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
+                            'R / Space: reset targets / clear fault | Q: quit')
+                if playback is not None:
+                    controls = '8: pause/resume trajectory | ' + controls
                 viewer.set_texts([
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_TOPLEFT,
                      f'SIMULATION | {mode}', lines),
                     (mujoco.mjtFontScale.mjFONTSCALE_100, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
-                     'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates',
-                     f'Targets {"LINKED" if linked else "independent"} (9 toggles) | '
-                     'R / Space: reset targets / clear fault | Q: quit')])
+                     'Double-click red sphere; Ctrl+right drag moves; Ctrl+left drag rotates', controls)])
                 viewer.sync()
             next_time += loop.dt / speed
             lag = next_time - time.perf_counter()
@@ -959,6 +1224,15 @@ def main():
     parser.add_argument('--sides', type=int, default=4, choices=range(1, 5), help='table sides to wipe with --wipe')
     parser.add_argument('--wipe', nargs='?', const='zigzag', choices=['zigzag', 'circles'],
                         help='right hand wipes a lap of the table in this pattern (needs --whole-body --table)')
+    parser.add_argument('--keepout-margin', type=float, default=.05, metavar='M',
+                        help='with --whole-body --table, the IK keeps the base this far beyond its footprint radius '
+                             'from the table (default 0.05)')
+    parser.add_argument('--no-keepout', action='store_true', help='turn the table keep-out off, for comparison')
+    parser.add_argument('--trajectory', type=Path, default=None, metavar='FILE',
+                        help='play a hand trajectory from a YAML file (needs --whole-body); see docs/TRAJECTORIES.md')
+    parser.add_argument('--baseline', choices=['drive-stop-wipe', 'base-locked'], default=None,
+                        help='replay the wiping lap with the base parked while the hand wipes (with --wipe or a wipe_lap --trajectory)')
+    add_option_arguments(parser)
     parser.add_argument('--posture', default='nominal', choices=['nominal', 'extended', 'heldout', 'extended_offset'])
     parser.add_argument('--headless', type=float, metavar='SECONDS',
                         help='run a scripted self-test without a window (with --whole-body, SECONDS is ignored)')
@@ -983,7 +1257,7 @@ def main():
     parser.add_argument('--cube-seed', type=int, default=0, help='random seed for --cubes placement')
     parser.add_argument('--sense-table', action='store_true',
                         help='simulate finding the table from its ArUco markers with the head camera '
-                             '(needs --whole-body --table); see the docstring')
+                             '(needs --whole-body --table); with --wipe, then wipe around the sensed table')
     parser.add_argument('--detect-objects', action='store_true',
                         help='with --sense-table: find objects (e.g. the cubes) on the table from head-camera depth')
     parser.add_argument('--depth-noise', type=float, default=0., metavar='C',
@@ -1013,6 +1287,12 @@ def main():
         parser.error('--odom-* options need --whole-body')
     if args.wipe and not (args.whole_body and args.table):
         parser.error('--wipe needs --whole-body and --table')
+    if args.trajectory and not args.whole_body:
+        parser.error('--trajectory needs --whole-body')
+    if args.baseline and not (args.wipe or args.trajectory):
+        parser.error('--baseline needs --wipe or a wipe_lap --trajectory')
+    if args.trajectory and args.wipe:
+        parser.error('use either --trajectory or --wipe')
     if args.head_camera and args.headless is not None:
         parser.error('--head-camera needs the viewer (no --headless)')
     if (args.cubes or args.cube) and not args.table:
@@ -1037,11 +1317,18 @@ def main():
     if args.sense_table and not (args.whole_body and args.table):
         parser.error('--sense-table needs --whole-body and --table')
     if args.sense_table and args.head_camera:
-        parser.error('--sense-table opens its own head camera window; drop --head-camera')
+        parser.error('--sense-table opens its own camera window; drop --head-camera')
+    if args.sense_table and (args.wipe or args.trajectory) and args.headless is not None:
+        parser.error('for a headless sense-then-wipe run use scripts/run_trajectory.py --sense-table')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
-    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table, cubes)
+    source = wipe_document(args.wipe, args.sides) if args.wipe else args.trajectory
+    options = trajectory_options(source, **option_overrides(args))[1] if source is not None else None
+    make_adapter, plant, dt = build(output, profile, args.posture, args.whole_body, settings, args.table,
+                                    keepout_margin=None if args.no_keepout else args.keepout_margin,
+                                    arm_velocity_limit=options.arm_speed_cap_rad_s if options else None,
+                                    cubes=cubes)
     print(f'Control rate {1 / dt:.0f} Hz; output in {output}', flush=True)
     for i, (x, y, yaw) in enumerate(cubes):
         print(f'cube_{i}: table frame x {x:+.3f} m  y {y:+.3f} m  yaw {np.degrees(yaw):+.0f} deg', flush=True)
@@ -1068,7 +1355,10 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            trajectory = coverage = trajectory_s = None
+            playback = trajectory = coverage = trajectory_s = after_sensing = None
+            if args.table and args.whole_body and (sensing is None or source is not None):
+                from hexfellow_deploy.wiping.coverage import Coverage
+                coverage = Coverage(args.table)     # scored on the simulated table
             if sensing is not None and args.wipe:
                 from hexfellow_deploy.wiping.coverage import Coverage
                 coverage = Coverage(args.table)        # scored against the real table
@@ -1079,16 +1369,27 @@ def main():
             elif sensing is not None:
                 trajectory, trajectory_s = look_trajectory(dict(loop.targets), args.sense_backoff)
                 print(f'Table sensing: backing off {args.sense_backoff:.2f} m over {trajectory_s:.0f} s', flush=True)
-            elif args.wipe:
-                from hexfellow_deploy.wiping.coverage import Coverage
-                coverage = Coverage(args.table)
-                from hexfellow_deploy.wiping.path import wipe_lap
-                trajectory, duration = wipe_lap(dict(loop.targets), args.table, args.wipe, sides=args.sides)
-                print(f'Wiping lap ({args.wipe}): {duration:.0f} s', flush=True)
+            if sensing is not None and source is not None:
+                def after_sensing():
+                    sensed = output / 'sensed_table.yaml'
+                    if not sensed.exists():
+                        print('No table estimate, so no wiping plan', flush=True)
+                        return None
+                    plan_around_table(loop, sensed)
+                    playback = load_playback(loop, source, sensed, args.baseline, **option_overrides(args))
+                    print(f'Planned around the sensed table: {playback.name}, {playback.trajectory.duration:.0f} s, '
+                          f'base reference {"on" if playback.reference is not None else "off"}', flush=True)
+                    return playback
+            elif source is not None:
+                playback = load_playback(loop, source, args.table, args.baseline, **option_overrides(args))
+                print(f'Trajectory {playback.name}: {playback.trajectory.duration:.0f} s; '
+                      f'options {playback.options.describe()}; '
+                      f'base reference {"on" if playback.reference is not None else "off"}', flush=True)
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
-                       trajectory=trajectory, speed=args.speed, coverage=coverage,
+                       playback=playback, speed=args.speed, coverage=coverage, trajectory=trajectory,
                        head_camera=head_camera, head_camera_fps=args.head_camera_fps,
-                       sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s)
+                       sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s,
+                       after_sensing=after_sensing)
     finally:
         if sensing is not None:
             if args.headless is None:
