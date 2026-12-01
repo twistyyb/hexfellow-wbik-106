@@ -45,6 +45,12 @@ table (evaluation only; the truth never enters the estimate).
   .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table
   .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --sense-table --headless 0
 
+With --wipe (or --trajectory), --sense-table then plans around sensed_table.yaml instead of the nominal
+table: the keep-out, the wiping lap (starting on the side the robot is outside of, from its odometry
+pose) and the recommended base trajectory. Headless, use scripts/run_trajectory.py --sense-table.
+
+  .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --sense-table --wipe --sides 1
+
 --cubes N (needs --table) puts N 5 cm cubes on the table at random, seeded with
 --cube-seed, clear of the edges, the markers and each other. --cube X Y puts one
 at X, Y metres in the table frame (origin at the tabletop centre, x away from
@@ -120,9 +126,11 @@ ASSEMBLY = PROJECT_ROOT / 'configs/robot/maver_gp80.yaml'
 
 # --------------------------------------------------------------------------- setup
 def build(output: Path, profile_path: Path, posture: str, whole_body=False, odometry=None, table=None,
-          keepout_margin=None, arm_velocity_limit=None, cubes=()):
+          keepout_margin=None, arm_velocity_limit=None, cubes=(), under_table=False):
     """keepout_margin: with whole_body and a table, the IK keeps the base outside the table inflated by
-    the base footprint radius plus this margin (m); None turns the keep-out off."""
+    the base footprint radius plus this margin (m); None turns the keep-out off. under_table: let the chassis
+    go under the tabletop; only the column (what is at tabletop height) stays out, and the chassis keeps
+    clear of the legs."""
     from hexfellow_deploy.control.umi_ik import UMIPinkIK
     from hexfellow_deploy.control.whole_body_ik import WholeBodyPinkIK
     from hexfellow_deploy.robot.kinematics import Kinematics
@@ -141,18 +149,21 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     kinematics = Kinematics(URDF, load_assembly(ASSEMBLY))
     adapter_type = WholeBodyPinkIK if whole_body else UMIPinkIK
 
-    keepout = None   # set below once the plant exists; read when the adapter is made
+    planning = {}   # 'keepout', set below once the plant exists; read when the adapter is made
 
     def make_adapter():
-        if keepout is None:
+        if planning.get('keepout') is None:
             return adapter_type(kinematics, adapter_config)
-        return adapter_type(kinematics, adapter_config, base_keepout=keepout)
+        return adapter_type(kinematics, adapter_config, base_keepout=planning['keepout'])
+    make_adapter.plan_keepout = None
     dt = config.control_dt
     scene_path = scene_for_run(output, initial_state(posture), dt)
     scene = yaml.safe_load(scene_path.read_text())
     if whole_body:
         # Match the IK's base: a full lap turns the base past 180 degrees, faster than the scene's 0.25 rad/s.
         scene['robot']['base_bounds']['yaw_rad'] = [-2 * np.pi, 2 * np.pi]
+        # The scene's x range starts at -1 m, a wall a lap around a table beside the robot runs into.
+        scene['robot']['base_bounds']['x_m'] = [-9., 9.]
         scene['robot']['base_actuation']['angular_velocity_limit_rad_s'] = config.base.angular_velocity_limit
     if table:
         from hexfellow_deploy.wiping.table import table_entity
@@ -168,13 +179,27 @@ def build(output: Path, profile_path: Path, posture: str, whole_body=False, odom
     plant.acquire()
     mujoco.mj_forward(plant.model, plant.data)
     if whole_body and table and keepout_margin is not None:
-        from hexfellow_deploy.wiping.footprint import base_footprint_radius
-        from hexfellow_deploy.wiping.keepout import TableKeepOut
+        from hexfellow_deploy.wiping.footprint import base_footprint_radius, base_radius_between
+        from hexfellow_deploy.wiping.keepout import TableKeepOut, UnderTableKeepOut
+        from hexfellow_deploy.wiping.table import TOP_THICKNESS_M
         # Robot geometry and the nominal table description; no simulator pose truth.
         surface = yaml.safe_load(Path(table).read_text())['table']['surface_height_m']
-        radius = base_footprint_radius(plant.model, plant.data, surface, planar_pose(plant.data)[:2])
-        keepout = TableKeepOut.from_config(radius, keepout_margin, path=table)
-        print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
+        origin = planar_pose(plant.data)[:2]
+        radius = base_footprint_radius(plant.model, plant.data, surface, origin)
+        column = base_radius_between(plant.model, plant.data, surface - TOP_THICKNESS_M - .02, surface + .02, origin)
+
+        def plan_keepout(table_path):
+            """Keep the base out of this table description, nominal or sensed, from the next adapter on."""
+            planning['keepout'] = (UnderTableKeepOut.from_config(column, radius, keepout_margin, path=table_path)
+                                   if under_table else TableKeepOut.from_config(radius, keepout_margin, path=table_path))
+            return planning['keepout']
+        plan_keepout(table)
+        make_adapter.plan_keepout = plan_keepout
+        if under_table:
+            print(f'Base keep-out under the table: column radius {column:.3f} m off the table, chassis radius '
+                  f'{radius:.3f} m off the legs, margin {keepout_margin:.3f} m', flush=True)
+        else:
+            print(f'Base keep-out: footprint radius {radius:.3f} m + margin {keepout_margin:.3f} m', flush=True)
     return make_adapter, plant, dt
 
 
@@ -485,33 +510,37 @@ def trajectory_options(source, **overrides):
 
 
 def load_playback(loop, source, table=None, baseline=None, baseline_settings=None, **overrides):
-    """source: a trajectory YAML path or an already parsed document. overrides: FollowOptions fields
-    (None leaves the file's value). With base_reference on, wiping laps use Eva's recommended base
-    trajectory and other trajectories one computed from the hand path. baseline: 'drive-stop-wipe' or
-    'base-locked' replays a wiping lap with the base parked while the hand wipes (wiping/baselines.py)."""
+    """source: a trajectory YAML path or an already parsed document; for a wiping lap, its optional
+    base_reference: section sets BaseReferenceSettings (e.g. behind_m). table: the table description to plan
+    around, nominal or sensed. overrides: FollowOptions fields (None leaves the file's value). With
+    base_reference on, wiping laps use Eva's recommended base trajectory and other trajectories one
+    computed from the hand path. Both start from the base's odometry pose, never simulator truth.
+    baseline: 'drive-stop-wipe' or 'base-locked' replays a wiping lap with the base parked while the hand
+    wipes (wiping/baselines.py)."""
     from hexfellow_deploy.trajectory import trajectory_from_spec
     document, options = trajectory_options(source, **overrides)
     keepout = loop.adapter.core._base_keepout
+    base = np.asarray(loop.plant.read_odometry()['odom'], dtype=float)
     if baseline is not None:
         from hexfellow_deploy.wiping import baselines
         from hexfellow_deploy.wiping.table import TABLE_CONFIG
         settings = baseline_settings or baselines.BaselineSettings()
         document = baselines.baseline_document(baseline, document, table or TABLE_CONFIG, settings)
         trajectory, reference, wiping = baselines.baseline(
-            baseline, trajectory_from_spec(document, dict(loop.targets), table), planar_pose(loop.plant.data),
+            baseline, trajectory_from_spec(document, dict(loop.targets), table, base_xy_yaw=base), base,
             keepout, baselines.lap_parameters(document), settings)
         options = options.updated(base_reference_cost=settings.lock_cost, base_reference_yaw_cost=settings.lock_cost / 2)
         playback = TrajectoryPlayback(loop, trajectory, options, reference, f"{document.get('name', 'wipe')}_{baseline}")
         playback.wiping = wiping
         return playback
-    trajectory = trajectory_from_spec(document, dict(loop.targets), table)
+    trajectory = trajectory_from_spec(document, dict(loop.targets), table, base_xy_yaw=base)
     reference = None
     if options.base_reference and callable(getattr(trajectory, 'stroke_frame', None)):
-        from hexfellow_deploy.wiping.base_reference import base_reference
-        reference = base_reference(trajectory, planar_pose(loop.plant.data), keepout)
+        from hexfellow_deploy.wiping.base_reference import BaseReferenceSettings, base_reference
+        reference = base_reference(trajectory, base, keepout, BaseReferenceSettings(**document.get('base_reference', {})))
     elif options.base_reference:
         from hexfellow_deploy.trajectory.base_reference import auto_base_reference
-        reference = auto_base_reference(trajectory, planar_pose(loop.plant.data), window_s=options.base_reference_window_s,
+        reference = auto_base_reference(trajectory, base, window_s=options.base_reference_window_s,
                                         lead_s=options.base_reference_lead_s, keepout=keepout)
     name = document.get('name') or (Path(source).stem if not isinstance(source, dict) else 'trajectory')
     return TrajectoryPlayback(loop, trajectory, options, reference, name)
@@ -563,9 +592,12 @@ def option_overrides(args):
 
 def wipe_document(pattern, sides, lead_in_s=10.):
     """--wipe: the lap with a 10 s lead-in, so the base moves to its first pose at about 0.13 m/s
-    instead of 0.36 m/s with wipe_lap's own 4 s."""
+    instead of 0.36 m/s with wipe_lap's own 4 s. The left arm holds still relative to the base: wipe_lap's
+    left target sits behind the base when the robot starts away from the first side (after sensing, or
+    beside another side), and on the nominal start holding it is slightly better too."""
     return {'name': f'wipe_{pattern}_{sides}', 'source': 'wipe_lap',
-            'wipe_lap': {'pattern': pattern, 'sides': sides, 'lead_in_s': lead_in_s}}
+            'wipe_lap': {'pattern': pattern, 'sides': sides, 'lead_in_s': lead_in_s},
+            'options': {'idle_arm': 'hold_in_base'}}
 
 
 def add_motion_references(display_path, base_start):
@@ -889,6 +921,14 @@ def look_trajectory(start_targets, backoff_m, move_s=6., hold_s=2.):
     return trajectory, move_s + hold_s
 
 
+def plan_around_table(loop, table_path):
+    """Move the keep-out to a new table description (e.g. sensed_table.yaml) and restart the controller
+    with it. Load the wiping playback from the same description afterwards."""
+    if loop.make_adapter.plan_keepout is not None:
+        loop.make_adapter.plan_keepout(table_path)
+        loop.start_controller()
+
+
 def run_sensing_headless(loop, sensing, backoff_m, rate_hz=5.):
     trajectory, duration = look_trajectory(dict(loop.targets), backoff_m)
     every = max(1, round(1. / (rate_hz * loop.dt)))
@@ -913,9 +953,10 @@ HAND_TRACE_COLOR = (.25, .6, 1., .8)     # where the right pad actually went
 
 
 def run_viewer(loop, output, linked=False, playback=None, speed=1., coverage=None, trajectory=None,
-               head_camera=None, head_camera_fps=30., sensing=None, sensing_rate_hz=5., trajectory_s=None):
+               head_camera=None, head_camera_fps=30., sensing=None, sensing_rate_hz=5., trajectory_s=None,
+               after_sensing=None):
     """playback: a TrajectoryPlayback. trajectory: a scripted function t -> targets (None when over),
-    used by --sense-table."""
+    used by --sense-table. after_sensing: called once the table is sensed; returns the playback to run next."""
     import mujoco.viewer
     model, data = make_display_model(output / 'plant' / 'plant.xml')
     if loop.whole_body:
@@ -1014,7 +1055,7 @@ def run_viewer(loop, output, linked=False, playback=None, speed=1., coverage=Non
             if head_camera is not None and time.perf_counter() >= next_camera:
                 head_camera.send(loop.plant.data.qpos)
                 next_camera = time.perf_counter() + camera_period
-            if sensing is not None and time.perf_counter() >= next_sense:
+            if sensing is not None and playback is None and time.perf_counter() >= next_sense:
                 sensing.request()
                 next_sense = time.perf_counter() + 1. / max(sensing_rate_hz, 1e-3)
                 next_camera = time.perf_counter() + camera_period
@@ -1024,6 +1065,9 @@ def run_viewer(loop, output, linked=False, playback=None, speed=1., coverage=Non
             if sensing is not None and not saved and trajectory_s is not None and tick * loop.dt > trajectory_s + .5:
                 sensing.save()
                 saved = True
+                if after_sensing is not None:
+                    playback, trajectory = after_sensing(), None
+                    hand_trace = BaseTrail(spacing_m=.01, max_points=3000, height=None, color=HAND_TRACE_COLOR, width=.004)
             if tick % render_every == 0:
                 e = loop.errors()
                 with viewer.lock():
@@ -1122,7 +1166,7 @@ def main():
     parser.add_argument('--cube-seed', type=int, default=0, help='random seed for --cubes placement')
     parser.add_argument('--sense-table', action='store_true',
                         help='simulate finding the table from its ArUco markers with the head camera '
-                             '(needs --whole-body --table); see the docstring')
+                             '(needs --whole-body --table); with --wipe, then wipe around the sensed table')
     parser.add_argument('--detect-objects', action='store_true',
                         help='with --sense-table: find objects (e.g. the cubes) on the table from head-camera depth')
     parser.add_argument('--depth-noise', type=float, default=0., metavar='C',
@@ -1178,10 +1222,10 @@ def main():
         parser.error('--detect-objects needs --sense-table (it uses the sensed table)')
     if args.sense_table and not (args.whole_body and args.table):
         parser.error('--sense-table needs --whole-body and --table')
-    if args.sense_table and (args.wipe or args.head_camera):
-        parser.error('--sense-table runs on its own (it opens its own camera window); drop --wipe/--head-camera')
-    if args.sense_table and args.trajectory:
-        parser.error('--sense-table runs on its own; drop --trajectory')
+    if args.sense_table and args.head_camera:
+        parser.error('--sense-table opens its own camera window; drop --head-camera')
+    if args.sense_table and (args.wipe or args.trajectory) and args.headless is not None:
+        parser.error('for a headless sense-then-wipe run use scripts/run_trajectory.py --sense-table')
     prefix = 'mac_wbik' if args.whole_body else 'mac_ik'
     output = (args.output or PROJECT_ROOT / 'runs' / f'{prefix}_{datetime.now():%Y%m%d_%H%M%S}').resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -1211,14 +1255,25 @@ def main():
         elif args.headless:
             run_headless(loop, args.headless)
         else:
-            playback = trajectory = coverage = trajectory_s = None
+            playback = trajectory = coverage = trajectory_s = after_sensing = None
+            if args.table and args.whole_body and (sensing is None or source is not None):
+                from hexfellow_deploy.wiping.coverage import Coverage
+                coverage = Coverage(args.table)     # scored on the simulated table
             if sensing is not None:
                 trajectory, trajectory_s = look_trajectory(dict(loop.targets), args.sense_backoff)
                 print(f'Table sensing: backing off {args.sense_backoff:.2f} m over {trajectory_s:.0f} s', flush=True)
-            elif args.table and args.whole_body:
-                from hexfellow_deploy.wiping.coverage import Coverage
-                coverage = Coverage(args.table)
-            if source is not None:
+            if sensing is not None and source is not None:
+                def after_sensing():
+                    sensed = output / 'sensed_table.yaml'
+                    if not sensed.exists():
+                        print('No table estimate, so no wiping plan', flush=True)
+                        return None
+                    plan_around_table(loop, sensed)
+                    playback = load_playback(loop, source, sensed, args.baseline, **option_overrides(args))
+                    print(f'Planned around the sensed table: {playback.name}, {playback.trajectory.duration:.0f} s, '
+                          f'base reference {"on" if playback.reference is not None else "off"}', flush=True)
+                    return playback
+            elif source is not None:
                 playback = load_playback(loop, source, args.table, args.baseline, **option_overrides(args))
                 print(f'Trajectory {playback.name}: {playback.trajectory.duration:.0f} s; '
                       f'options {playback.options.describe()}; '
@@ -1226,7 +1281,8 @@ def main():
             run_viewer(loop, output, linked=args.whole_body if args.linked is None else args.linked,
                        playback=playback, speed=args.speed, coverage=coverage, trajectory=trajectory,
                        head_camera=head_camera, head_camera_fps=args.head_camera_fps,
-                       sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s)
+                       sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s,
+                       after_sensing=after_sensing)
     finally:
         if sensing is not None:
             if args.headless is None:

@@ -50,7 +50,7 @@ Labels follow `docs/KNOWN_ISSUES.md`: [ran] executed and observed, [code] read i
 - **What stays in charge.** Hard limits, the keep-out included, still apply.
 
 ### Simulator fix: `scripts/mac_interactive_ik.py`
-With `--whole-body`, the scene's base yaw range is widened to ±360°, and its yaw speed is raised from 0.25 rad/s to the IK's limit (0.5 rad/s). The shared scene YAML and the fixed-base benchmark are unchanged.
+With `--whole-body`, the scene's base x range is widened to ±9 m (it started at -1 m), and its yaw range to ±360°, and its yaw speed is raised from 0.25 rad/s to the IK's limit (0.5 rad/s). The shared scene YAML and the fixed-base benchmark are unchanged.
 
 ### Tools and options
 ```bash
@@ -72,6 +72,125 @@ With `--whole-body`, the scene's base yaw range is widened to ±360°, and its y
 - **`tests/test_whole_body.py`:**
   - the IK stops the base short of the table, and without the keep-out the base drives into it
   - the base follows a soft reference while the hands hold still
+
+## Planning from the sensed table and the robot's position
+Sim only. Nothing here has run on the robot.
+
+- **The table comes from sensing.** `--sense-table --wipe` (viewer) or `run_trajectory.py --sense-table` (headless) first backs the robot off and senses the table from its ArUco markers (Varun's `wiping/table_sensing.py`). Then, from `sensed_table.yaml`:
+  - the keep-out moves to the sensed table (`plan_around_table()` in `mac_interactive_ik.py` restarts the controller with it)
+  - the wiping lap and the recommended base trajectory are built from the sensed pose, size and height
+  - metrics (coverage, clearance, hand error) are still scored against the simulated table
+- **The robot's position.** All three start from the base's odometry pose, never simulator truth:
+  - `wipe_lap(..., base_xy_yaw=...)` starts on the side the base is outside of (`facing_side()`), not always the table's -x side, and turns the hands during the lead-in by the base's heading relative to that side.
+  - `base_reference` starts at that pose.
+  - With the base square in front of the near side (the nominal start), the lap is unchanged. A test checks this.
+- **Lead-in fix.** The reference used to blend toward a target that was itself still moving with the hand, so the base covered about a² of the way while the hand covered a. From the nominal start nobody noticed. After a 0.85 m back-off the base trailed the hand by up to about 0.25 m and the arm ran out of reach. The base now blends straight to its first-stroke pose with the hand's timing.
+- **Left arm.** `--wipe` now holds the left arm still relative to the base (`idle_arm: hold_in_base`, as `configs/trajectories/wipe_lap.yaml` already did). `wipe_lap`'s left target keeps the hand's starting depth, which puts it behind the base whenever the robot starts away from the first side.
+
+### Results (one long side, zigzag, keep-out and reference on) [ran]
+| Table, start | Sensing error | Fault | Coverage | Right hand peak / RMS | Base path | Closest to the keep-out line of the true table (margin 50 mm) |
+|---|---|---|---|---|---|---|
+| Nominal, no sensing | | none | 60.2% | 14 / 5.8 mm | 3.6 m | 20 mm |
+| Nominal, sensed, 0.7 m back-off | 10.5 mm, 0.03°, 3.7 mm height | none | 61.1% | 20 / 7.6 mm | 4.2 m | 10 mm |
+| Turned 90° to the robot's left, no sensing | | none | 59.6% | 33 / 8.1 mm | 3.6 m | 10 mm |
+| Shifted and turned 20°, sensed, 0.5 m back-off | 11.4 mm, 0.06°, 3.3 mm height | none | 60.9% | 19 / 7.3 mm | 4.3 m | 10 mm |
+| Shifted and turned 20°, sensed, 0.7 m back-off | 17.1 mm, 0.57°, 5.2 mm height | right wrist (joint 6) speed at the first stroke | 0.6% | | | |
+
+Full laps (4 sides, about 200 s), same cases; top views in `docs/media/wipe_plan_top_views.png` and, for table sizes, `docs/media/wipe_plan_table_sizes.png`:
+
+| Table, start | Fault | Coverage | Right hand peak / RMS | Base path |
+|---|---|---|---|---|
+| Nominal, no sensing | none | 98.5% | 28 / 7.1 mm | 10.7 m |
+| Nominal, sensed, 0.7 m back-off | none | 98.2% | 32 / 9.8 mm | 11.7 m |
+| Turned 90° to the robot's left, no sensing | none | 98.5% | 28 / 7.2 mm | 10.8 m |
+| Shifted and turned 20°, sensed, 0.5 m back-off | none | 98.4% | 31 / 8.4 mm | 11.5 m |
+| 1 × 1 m, no sensing | none | 85.1% | 28 / 8.9 mm | 9.0 m |
+| 1 × 1 m, sensed (height 8 mm low) | first-stroke fault | 0.4% | | |
+| 0.9 × 2.4 m, sensed | none | 75.0% | 20 / 6.6 mm | 13.6 m |
+| Shifted and turned 20°, sensed, 0.7 m back-off | same first-stroke fault | 0.6% | | |
+
+The 90° lap first stuck at x = -1.0 m: the scene's `base_bounds.x_m` starts there. `--whole-body` now widens it to ±9 m, like the yaw range.
+
+These are single runs; the sensed nominal one-side run repeated identically. Before the lead-in and left-arm fixes, the sensed nominal run faulted with up to 166 mm of left-hand error, and the 90° case reached only 20% coverage.
+
+### What still breaks
+- **A table sensed more than about 4 mm too low.** The first stroke then faults on the right wrist (joint 6 can't brake in time). Across 12 sensed runs this split cleanly: −2.2 to −4.0 mm, all 7 clean; −4.9 to −9.4 mm, all 5 faulted. On the 1 × 1 m table, planning around the true table from the same backed-off start was clean. So was keeping the sensed pose and size but using the true height; only the sensed height faulted. Back-off distance only seemed to matter (0.6–0.7 m faulting on the skewed table) because each back-off senses a slightly different height. Sensing always read low here, by 2–9 mm. The mechanism is gripper contact. The 30°-tilted GP80 jaws hang more than 25 mm below the hand point, so with the default 30 mm clearance a few mm of height error puts them on the tabletop. In the 1 × 1 m sensed run they touched for 2.2 s before the fault. Raising `clearance` to 0.05 m removes the contact (see "Going partly under the table"); otherwise fix the sensing bias.
+- **Table size is only partly sensed on long tables.** On 0.9 × 2.4 m, the head camera accepted only the two markers at one end, so the depth was measured but the 2.4 m width came from the description. That run used the true width, so it didn't show.
+- **The lap direction is fixed.** It always goes the same way round, starting at the right-hand end of the side the robot faces, so a robot near the left end first drives the length of the side.
+- **Odometry frame only.** The sensed table is fixed once planned. Drift isn't corrected, and re-anchoring to markers is a later task.
+
+## Going partly under the table
+Sim only, rough: one run per case, nominal posture geometry.
+
+### Geometry (measured on the sim model)
+| Part | Height | Radius covering it at any heading |
+|---|---|---|
+| Wheeled chassis | 0–0.26 m | 0.399 m (today's keep-out footprint) |
+| Torso/lift column | 0.24–0.82 m | 0.255 m |
+| Tabletop slab | 0.72–0.75 m | |
+| Legs | 5 cm squares, centres 5 cm in from each corner | |
+
+- **What has to stay out.** The chassis fits under the tabletop; only the column is at tabletop height. So the column stays off the table edge and the chassis stays off the legs.
+- **The keep-out.** `UnderTableKeepOut` (`wiping/keepout.py`) models exactly that: the table inflated by the column radius plus margin, and each leg inflated by the chassis radius plus margin. Each query uses the nearest of these, so the IK's half-plane each tick comes from the closest obstacle. The column radius comes from `base_radius_between()` over the slab heights, and the legs from `leg_centers()` (`wiping/table.py`), the sim table's layout. The table description doesn't record legs yet.
+- **How close the base gets.** On the sides it can now stand 0.335 m from the edge (0.255 + 0.05 margin + 0.03 reference clearance) instead of 0.479 m, 0.144 m closer.
+- **What that's worth.** With the base still, the hand reaches 0.66 m ahead of the base origin (pad tilted 30°, `wipe_reach.py`), so reach grows centimetre for centimetre.
+
+### How to run it
+```bash
+.venv/bin/python scripts/run_trajectory.py FILE.yaml --table --under-table
+```
+- **The trajectory file:** sets the band and how far the base stands, for example:
+  ```yaml
+  source: wipe_lap
+  wipe_lap: {pattern: zigzag, sides: 4, lead_in_s: 10.0, clearance: 0.05, band: [0.03, 0.35], stroke_period_s: 3.8}
+  base_reference: {behind_m: 0.525}
+  options: {idle_arm: hold_in_base}
+  ```
+- **`base_reference:`** sets `BaseReferenceSettings` per trajectory.
+- **Contacts:** `run_trajectory.py` now reports `table_contact_s` and which robot bodies touched the table.
+- **Not wired in:** the viewer doesn't take `--under-table`.
+
+### Results [ran]
+One long side of the 0.5 × 2.0 m table, pad 5 cm above the surface unless noted:
+
+| Case | Fault | Coverage | Hand peak / RMS | Base path | Gripper on the table |
+|---|---|---|---|---|---|
+| Today, band to 0.28 m, 3 cm clearance | none | 60.2% | 14.3 / 5.8 mm | 3.6 m | 5.9 s |
+| Today, band to 0.28 m | none | 58.4% | 9.4 / 3.8 mm | 3.3 m | 0 s |
+| Under, band to 0.28 m | none | 60.0% | 9.3 / 4.0 mm | 2.9 m | 0 s |
+| Today, band to 0.35 m | none | 60.5% | 48 / 15.9 mm | 5.7 m | 0 s |
+| Under, band to 0.35 m | none | 71.6% | 43 / 9.0 mm | 3.5 m | 0 s |
+| Under, band to 0.42 m | fault at 25 s | | | | 7.3 s |
+
+Full lap on the 0.9 × 2.4 m table (`docs/media/under_table_comparison.png`):
+
+| Case | Fault | Coverage | Time | Hand peak / RMS | Base path |
+|---|---|---|---|---|---|
+| Today, band to 0.28 m | none | 74.4% | 252 s | 23 / 3.8 mm | 12.0 m |
+| Under, band to 0.35 m | none | 85.8% | 308 s | 52 / 9.5 mm | 12.7 m |
+
+Under the table, the base origin came within 0.335 m of the edge (today 0.468 m). The chassis circle went up to 64 mm under the tabletop and stayed 59 mm from the nearest leg. The column stayed 80 mm from the edge.
+
+### What it gives
+- **Reach: about 7 cm more, not 14.** The band can go to 0.35 m in (from 0.28 m) and still be followed. Without going under, the same band leaves the hand short: 60.5% instead of 71.6% on one side, and the base lunges, travelling 5.7 m. At 0.42 m the gripper hits the tabletop and the IK faults, so the arm, not the base, limits reach beyond about 0.35 m.
+- **Deep tables gain coverage:** 74.4% to 85.8% on 0.9 m deep.
+- **About as efficient per minute.** The wider band uses slower strokes (3.8 s instead of 3 s, to keep the hand's speed), so the lap takes 22% longer. Coverage per minute is about the same: 16.7 against 17.7 %/min.
+  - With the same band, standing closer is easier on the arm: 9.3 / 4.0 mm hand error against 14.3 / 5.8 mm at 3 cm clearance, and the base travels 12% less.
+  - The 0.5 m table is already about 98% covered per lap, so it gains nothing in coverage.
+- **Short sides gain nothing on narrow tables.** With legs 0.8 m apart, their keep-outs overlap and the base stays further out than today. The base also wobbles where the keep-out switches between a leg and the edge.
+
+### Gripper contact
+The 30°-tilted GP80 jaws hang more than 25 mm below the hand point, so today's 30 mm clearance leaves only a few mm.
+- **Today's lap:** the jaw touched the tabletop 8% of the time on one side, whenever the hand dipped about 5 mm.
+- **Sensed-too-low faults:** the same contact explains the first-stroke faults on tables sensed too low.
+- **The fix in sim:** 5 cm clearance removed it and improved tracking.
+- **On hardware:** the real pad and its mount will set the right value.
+
+### Before trusting it
+- **Leg positions are assumed.** They use the sim table's layout (a leg at each corner). A real table needs measured legs, and table sensing doesn't find them.
+- **Geometry is from the sim model.** Measure the real column and chassis, and check the cables, bumpers and the lift at its locked height. Check what is under a real table too: crossbars and drawers.
+- **Arm-to-table contact isn't in the IK.** The gripper's clearance above the table is the only protection.
+- **One run per case.** The viewer isn't wired up.
 
 ## Results (full zigzag lap, 4 sides, 193 s, keep-out on) [ran]
 | | IK alone | With reference |

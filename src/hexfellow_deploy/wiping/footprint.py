@@ -18,6 +18,23 @@ def _base_points(model, data, below_z):
     return np.concatenate(points) if points else np.empty((0, 3))
 
 
+def base_radius_between(model, data, z_low, z_high, origin_xy):
+    """Radius around the base origin covering, at any yaw, the base and column geoms whose height range
+    overlaps z_low..z_high (e.g. the tabletop slab). Arms are not included."""
+    points = []
+    for g in range(model.ngeom):
+        if not model.body(model.geom_bodyid[g]).name.startswith(BASE_BODIES):
+            continue
+        center, half = model.geom_aabb[g, :3], model.geom_aabb[g, 3:]
+        corners = center + half * np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)])
+        world = data.geom_xpos[g] + corners @ data.geom_xmat[g].reshape(3, 3).T
+        if world[:, 2].min() < z_high and world[:, 2].max() > z_low:
+            points.append(world)
+    if not points:
+        raise ValueError("No base geometry in the given height band")
+    return float(np.linalg.norm(np.concatenate(points)[:, :2] - np.asarray(origin_xy, dtype=float), axis=1).max())
+
+
 def base_front_x(model, data, below_z):
     """Largest world x of the base below ``below_z``: how far it reaches forward when facing +x."""
     points = _base_points(model, data, below_z)
