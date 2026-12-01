@@ -37,7 +37,7 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Vendor odometry | read only in `robotics/hardware/` session paths; accuracy unmeasured | [code] |
 | Whole-body benchmark | missing; existing metrics are base-relative | [code] |
 | Real lift | one 0.27 s log window shows slow motion against a 25 mm/s reference | [log] `evidence/20261005_firmware_timeout/` |
-| Real arm streaming | 2026-10-05 logged runs all ended in faults | [log] `evidence/` |
+| Real arm streaming | 2026-10-05 logged runs all ended in faults. 2026-12-01: arm-only mouse drags ran up to 3 min, at 78-84 Hz instead of 100; faults from a late resend, a joint limit and the E-stop (`docs/ROBOT_REFERENCE.md`) | [ran] |
 
 ## Two simulators
 They're independent, and results from one don't carry over.
