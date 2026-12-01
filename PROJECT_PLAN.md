@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-11-18. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-01. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -124,6 +124,8 @@ In order, by phase. Pick up any open task in the current phase.
 - [x] Merge the week 1 branches (`bryan/trajectory` with Eva's `eva/collision-check`, and Varun's `head-camera`) into `main` (2026-11-11)
 - [x] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
+- [x] Merge Zi Wang's lab robot config (upstream `1195136`) and `eva/collision-check` into `main` (2026-12-01)
+- [ ] Set up the Ubuntu laptop with two checkouts: our `main` for sim, Zi's `1195136` for the robot (`docs/ROBOT_DAY.md`)
 
 ### 2. Week 1 sim tasks
 These four run in parallel from the nominal table values.
@@ -178,6 +180,9 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe
+The lab config only moves the arms (lift held, base still), and its source binding rejects our `main`, which changes five bound files. First sessions use Zi's untouched checkout; see `docs/ROBOT_DAY.md`. The GP80s were removed on 2026-12-01 and are expected back.
+- [ ] First session with Zi: power on, E-stop, preflight, arm-only mouse drag, save the logs
+- [ ] Ask Zi to bind our whole-body code for research runs, and for a supported path for base and lift commands
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
 - [ ] Check the GP80 holds the pad

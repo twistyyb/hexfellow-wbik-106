@@ -12,7 +12,8 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 4. **Only the whole-body profiles model the GP80 with a base:** `x7-gp80-whole-body-sim-v3` (default), `-v2` and `-v1`. The `x7-mit-highspeed-v10-base*` profiles use the old gripper. [ran]
 5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
 6. **All 14 mappings in `robot_resources/config/hardware/` carry `read_only_candidate`.** [ran] Local deployment configs aren't in this repo by design.
-7. **No target detection, tracking, localization or state filter exists.** [ran: code search]
+7. **The lab robot config (`configs/hardware/lab_robot/`, from Zi Wang on 2026-12-01) is arm-only and source-bound.** The lift holds, the base stays still and both grippers are `null` (removed). `research_release.json` hashes 271 files; our `main` changes five of them (`ik_core.py`, `motion_profile.py`, `simulation.py`, `scheduling.py`, `shm_comm.py`), so its preflight fails there by design. Use Zi's commit `1195136` for robot runs (`docs/ROBOT_DAY.md`). [ran: hash check]
+8. **No target detection, tracking, localization or state filter exists.** [ran: code search]
 
 ## Status
 | Capability | Status | Basis |
