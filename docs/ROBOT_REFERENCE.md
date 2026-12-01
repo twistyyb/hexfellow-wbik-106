@@ -1,6 +1,6 @@
 # Lab robot reference (Hexfellow Maver X4)
 
-What we know about the physical robot and how it is set up, collected from Zi Wang's lab config (`configs/hardware/lab_robot/`), the SDK's startup log and our first sessions on 2026-12-01 (10 runs in `~/hexfellow-robot/runs/` on the team desktop). Use it to set up runs and to make the simulator match the robot. Labels as in `KNOWN_ISSUES.md`: [ran] measured on the robot, [cfg] read from a config, [log] from the SDK's own log.
+What we know about the physical robot and how it is set up, collected from Zi Wang's lab config (`configs/hardware/lab_robot/`), the SDK's startup log and our first sessions on 2026-12-01 (13 runs in `~/hexfellow-robot/runs/` on the team desktop). Use it to set up runs and to make the simulator match the robot. Labels as in `KNOWN_ISSUES.md`: [ran] measured on the robot, [cfg] read from a config, [log] from the SDK's own log.
 
 ## Hardware
 | Part | Facts |
@@ -47,16 +47,22 @@ SDK `hex-device` 1.4.10, protocol 1.6, report rate 250 Hz. Each connection is a 
 | `145458` | 0 ticks | Stopped with Ctrl-C |
 | `145520` | 46 s, 3,765 ticks | Clean; small drags (16° maximum joint motion) |
 | `150008` | 95 s, 7,609 ticks | Clean; small drags (9° maximum joint motion) |
+| `152734` | 16 s, 1,240 ticks | Clean; small drags (21° maximum joint motion) |
+| `152757` | 9 ticks | Fault while holding: left-arm command resent after its deadline (same "expired motion KCP retransmission" as `143832`), with the CPU in performance mode and nothing else running |
+| `152830` | 252 s, 19,865 ticks | Longest run; drags up to 143° of joint motion. Fault: a base command resent after its deadline, 5 s after we started the test suite on the same desktop (our mistake; don't load the desktop during a run) |
 
 Measured across the drag sessions:
-- **Loop rate 78-84 Hz, not 100 Hz.** Median tick interval 12.3 ms, worst 43-56 ms; IK solve median 3.4 ms, worst 10.6 ms. "Control budget exceeded" on 0.2-3% of ticks.
+- **Loop rate 78-84 Hz, not 100 Hz.** Median tick interval 12.3 ms, 99th percentile 19-21 ms, worst 37-56 ms; IK solve median 3.4 ms, worst 10.6 ms. "Control budget exceeded" on 0.2-3% of ticks.
 - **Feedback age** when the IK runs: median 8 ms, worst 18-33 ms.
 - **Joint tracking** (reference minus measured): median 0.1-0.6°, 99th percentile 0.3-2.3°, worst 3.9° during the large drags. Fastest measured joint 1.8 rad/s.
+- **Late resends** ("expired motion KCP retransmission replaced with brake") ended 3 of 13 runs, on the right arm, the left arm and the base. One happened with the desktop idle and in performance mode, so timing settings alone don't prevent it; ask Zi.
 - The jerky motion felt on the robot fits the uneven 12-56 ms tick spacing; the IK itself plans smooth 10 ms steps.
 
 Lessons:
 - Dragging an arm to a joint limit faults the run, and the next start is refused until the joint is moved back inside its margin.
 - After an E-stop, release it, power-cycle, and check that no old run is still holding the devices or the dashboard port 8765.
+- Run nothing heavy on the desktop (tests, sims, builds) while the robot is under control.
+- A faulted run leaves its window open; press Q before starting the next run.
 
 ## For the simulator
 To make sim runs look like the robot:
