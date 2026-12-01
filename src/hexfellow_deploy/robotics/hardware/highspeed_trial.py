@@ -13,7 +13,8 @@ import numpy as np
 
 from ..paths import PROJECT_ROOT, REPOSITORY_ROOT
 from . import session
-from .research_profiles import HIGHSPEED_PROFILE, HIGHSPEED_PROFILES, HIGHSPEED_V2_PROFILE, HIGHSPEED_V3_PROFILE
+from .research_profiles import (HIGHSPEED_PROFILE, HIGHSPEED_PROFILES, HIGHSPEED_V2_PROFILE, HIGHSPEED_V3_PROFILE,
+                                WHOLE_BODY_RESEARCH_PROFILES)
 from .x7 import HardwareSafetyError
 
 RUNTIME = PROJECT_ROOT / "config/hardware/hexfellow_gp80_highspeed_j357.json"
@@ -47,11 +48,13 @@ def require_research_release(profile, release_path=None, runtime_path=None):
     """Bind the explicit research authorization, never reinterpret a failed audit."""
     try:
         release = json.loads(Path(release_path or _release_for(profile.profile_id)).read_text())
+        fixed_base = (profile.profile_id in HIGHSPEED_PROFILES and profile.schema_version == 23
+                      and not profile.base_control_enabled)
+        whole_body = (profile.profile_id in WHOLE_BODY_RESEARCH_PROFILES and profile.schema_version == 24
+                      and profile.base_control_enabled)
         valid = (
-            profile.profile_id in HIGHSPEED_PROFILES
+            (fixed_base or whole_body)
             and release.get("profile_id", profile.profile_id) == profile.profile_id
-            and profile.schema_version == 23
-            and not profile.base_control_enabled
             and profile.lift_velocity_m_s == 0.24
             and release["profile_sha256"] == profile.sha256
             and release["authorization"] == "operator_requested_research_trial"

@@ -369,8 +369,8 @@ class RobotMapping:
         }
 
     def authorize(self, profile, stage, supplied_hash):
-        from .research_profiles import HIGHSPEED_PROFILES, require_offline_validation
-        if profile is not None and profile.profile_id in HIGHSPEED_PROFILES:
+        from .research_profiles import RESEARCH_PROFILES, require_offline_validation
+        if profile is not None and profile.profile_id in RESEARCH_PROFILES:
             require_offline_validation(profile, mapping=self)
         from .x7 import authorize_live_profile
 
