@@ -58,6 +58,14 @@ class PoseExecutor:
         self._base_reference = np.zeros(3)
         self.manual_base_command = None
         self.manual_base_ready = False
+        self.trajectory = None
+
+    def start_trajectory(self, source, table=None):
+        """Play a trajectory YAML (whole-body only); it starts from the current reference on the next tick."""
+        if not self.whole_body:
+            raise ValueError('Trajectories in the runtime need the whole-body profile (configs/hardware/wbik_robot)')
+        from .trajectory_mode import TrajectoryRun
+        self.trajectory = TrajectoryRun(self.ik, source, table)
 
     def start_carry(self, preset, measured):
         from .startup_pose import CarryStartup
@@ -134,6 +142,7 @@ class PoseExecutor:
         # Resetting to measured q here would bypass its acceleration/jerk limits.
         self.ik.hold()
         self.target = None
+        self.trajectory = None
         self.needs_observation = False
         self.navigation = None
         self.requires_base = False
@@ -208,6 +217,10 @@ class PoseExecutor:
 
     def _tick(self, measured):
         validate_sensor_packet(measured)
+        trajectory_time = None
+        if self.trajectory is not None:
+            trajectory_time = self.trajectory.step(self.ik.control_clock() if self.ik.control_clock
+                                                   else measured['timestamp_s'])
         if self.whole_body:
             positions, base, ik_diagnostic = self.ik.step(measured)
         else:
@@ -216,6 +229,9 @@ class PoseExecutor:
                    "gripper_open": inactive_absent_grippers(self.gripper, measured)}
         diagnostic = {"arrived": False, "mode": "hold", "needs_observation": self.needs_observation,
                       "ik_status": ik_diagnostic.status}
+        if self.trajectory is not None:
+            diagnostic.update(mode='trajectory', trajectory=dict(self.trajectory.report(), time_s=trajectory_time))
+            return command, diagnostic
         if self.startup is not None:
             diagnostic.update(self.startup.update(measured))
             return command, diagnostic
