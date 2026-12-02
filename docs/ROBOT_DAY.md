@@ -101,7 +101,45 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.cl
 
 Stop and power down if anything moves unexpectedly, if the display disagrees with the robot, or on any fault you don't understand. Don't clear faults or rearm without Zi.
 
-## 4. Questions for Zi
+## 4. Moving the base: whole-body trajectories
+
+Our own code, run from `~/hexfellow-wbik-106` (our `main`), with the base-enabled config `configs/hardware/wbik_robot/`. The control process plays a trajectory YAML through the whole-body IK (`--trajectory`): hand targets in the odometry frame, base velocity out, capped at 0.4 m/s and 0.25 rad/s, through Zi's endpoint checks. Mouse drag is refused in this mode. Not yet run on the robot.
+
+| File | What it does | Sim result (runtime executor, base caps on) |
+|---|---|---|
+| `robot_circle_mid.yaml` | Right hand down 15 cm, three 5 cm circles, back up; 36 s | 10 mm peak, base under 4 cm/s |
+| `robot_base_step.yaml` | Right hand slides 0.4 m forward and back at 2.5 cm/s, so the base carries it; 41 s | base travels 0.40 m and back, at most 4.6 cm/s; hand 0.6 mm peak |
+| `wipe_lap_robot.yaml` | Elbow-down lap with 10 s corners (6 s corners fault under the 0.25 rad/s yaw cap); needs a table | full lap, no fault, 11.5 mm peak, 252 s |
+
+Each trajectory starts as soon as control starts (3 s hold first), from wherever the hands and base are, and holds at the end. Stop early with Ctrl-C; the E-stop always.
+
+Order, with nothing else running on the desktop:
+
+1. **Update and re-sign** our checkout (the desktop has no GitHub login, so push to it from a Mac as before), then make a binding for the base config:
+
+```bash
+cd ~/hexfellow-wbik-106
+.venv/bin/python scripts/rebind_research.py base_$(date +%m%d_%H%M) --source configs/hardware/wbik_robot --reason "whole-body trajectories"
+```
+
+2. **Sim first**, same code, no robot (drop `--execute`; use the binding folder name from step 1):
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.cli --no-camera --duration-s 50 \
+  --trajectory configs/trajectories/robot_base_step.yaml \
+  --set deployment_config=configs/local/<binding>/desktop.yaml --set timing.control_period_s=0.01 \
+  --output "runs/sim_base_step_$(date +%H%M%S)"
+```
+
+3. **Preflight** with `--preflight` instead of `--trajectory`/`--duration-s`; it must pass.
+4. **Robot ready:** E-stop person, 1 m clear in front of and behind the robot, arms in a comfortable pose (no joint near its limit; the left J1 at −160° refused startup three times on 2026-12-01).
+5. **Circle first** (mostly arms): add `--execute --confirm-onsite-ready` and `export HEXFELLOW_NET_INTERFACE=enp2s0`, `--trajectory configs/trajectories/robot_circle_mid.yaml`, `--duration-s 45`. Watch for smooth motion; the base should barely move.
+6. **First base move:** the same with `robot_base_step.yaml` and `--duration-s 50`. The base should roll about 40 cm forward and back, slowly. Measure the actual travel with a tape: that checks the odometry.
+7. Only then the wipe lap, next to a table, after setting its pose in `configs/scenes/wipe_table.yaml`.
+
+Afterwards check `control_final.json` (`phase` closed, no `fault`) and compare odometry in `control.jsonl` with the tape.
+
+## 5. Questions for Zi
 
 Keep it short; ask in person.
 
