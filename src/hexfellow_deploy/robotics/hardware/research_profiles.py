@@ -11,13 +11,16 @@ HIGHSPEED_V3_PROFILE = 'x7-gp80-highspeed-fixed-base-v3'
 # Exact frozen benchmark candidate: research-only, never a commissioned default.
 GENERAL_IK_PROFILE = 'x7-gp80-general-trajectory-sim-v2'
 HIGHSPEED_PROFILES = frozenset({HIGHSPEED_PROFILE, HIGHSPEED_V2_PROFILE, HIGHSPEED_V3_PROFILE, GENERAL_IK_PROFILE})
+# Base-enabled whole-body research profile, unlocked with the robot owner's permission (2026-12-01).
+WHOLE_BODY_RESEARCH_PROFILES = frozenset({'x7-gp80-whole-body-sim-v3'})
+RESEARCH_PROFILES = HIGHSPEED_PROFILES | WHOLE_BODY_RESEARCH_PROFILES
 SUPPORTED_PROFILES = {PROFILE, CANDIDATE_PROFILE, *HIGHSPEED_PROFILES}
 RUNTIME = CONFIG_DIR / 'hardware/hexfellow_gp80_highspeed_j357.json'
 
 
 def require_offline_validation(profile, *, mapping=None):
     """Require explicit research binding; never infer live permission from a score."""
-    if profile.profile_id not in HIGHSPEED_PROFILES:
+    if profile.profile_id not in RESEARCH_PROFILES:
         raise HardwareSafetyError("unsupported research profile; restore historical experiments explicitly")
     from .highspeed_trial import require_research_release
     require_research_release(profile, getattr(mapping, "research_release", None),

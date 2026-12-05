@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-01. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-05. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -12,7 +12,7 @@ Deliverables: a demo on the real robot (Dec 10-11; 10 min talk, 3 min Q&A) and a
 |---|---|
 | Must have | Wipe one long side of the table continuously, with the base keep-out enforced |
 | Target | Full lap of the table, corners included |
-| Stretch | Pick, hold and replace one object during wiping |
+| Stretch | Pick, hold and replace one object during wiping (kept for the demo, decided 2026-12-05) |
 
 Throughout, the table is sensed from ArUco markers on its corners using the head camera, and a fixed wiping path is projected onto the sensed surface.
 
@@ -41,7 +41,7 @@ Wiping with both hands is dropped for now.
 ## Assumptions
 - The table is rectangular, level, and has about 0.7 m of clear floor on all sides.
 - Its size is sensed, not known in advance. The center of a large table may be out of reach; covered area is maximized, not required to be 100%.
-- The lift is locked at today's default height, since it will later need to carry things.
+- The lift is locked during wiping at the height it rises to at power-on, 0.422 m (its upper limit). It does move on the robot (2026-12-05); its tracking and height accuracy aren't checked yet.
 - The pad is held tilted 30-45° toward the far edge; pointing straight down, the hand reaches only about 0.2 m in from the edge (`scripts/wipe_reach.py`).
 - The base footprint is to be measured, and is treated as a circle for the keep-out.
 - The wiping medium is not chosen yet. Liquids aren't allowed in Cory 105, so cans for the stretch goal must be empty.
@@ -82,6 +82,8 @@ The controller gets the base pose from wheel odometry, never from simulator trut
 | The table is described in the odometry frame, and odometry drifts | The table's position relative to the robot degrades over a run unless markers re-anchor it |
 | The solver only knows about self-collision | Arm-to-table contact isn't modeled |
 | Self-collision is off today | Must be on before both arms work together (stretch goal) |
+| The ZED head camera needs an NVIDIA GPU; the team desktop that runs the robot has none (`docs/ROBOT_DAY.md`) | No table or object sensing on the robot until the camera runs somewhere |
+| Late command resends brake the robot: 3 of 13 runs on 2026-12-01, once with the desktop idle; the loop runs at 78-84 Hz, not 100 (`docs/ROBOT_REFERENCE.md`) | A full lap may be cut short by a fault; nothing else may run on the desktop during a run |
 
 
 ## Roadmap
@@ -115,6 +117,13 @@ Everything starts from the shared table description. Until sensing works, the ot
 | 16 | Dec 7-11 | Demos Dec 10-11 | Code freeze Dec 8; rehearse; backup video | Demo given |
 | Finals | Dec 14-18 | Website report Dec 18, 11:59 pm | Videos, results, design write-up | Report submitted |
 
+### Remaining, Dec 5-8
+Phases 4-6 overlap now. In order of priority:
+1. Head camera running on the robot computer, and the table sensed from the real markers
+2. One long side, then the full lap, on the robot
+3. Object pickup in sim, then on the robot
+4. Metrics for the three methods, in sim and from robot logs
+
 ## Tasks
 In order, by phase. Pick up any open task in the current phase.
 
@@ -125,7 +134,7 @@ In order, by phase. Pick up any open task in the current phase.
 - [x] Write `configs/scenes/wipe_table.yaml` with nominal table values
 - [ ] Agree the four interfaces above
 - [x] Merge Zi Wang's lab robot config (upstream `1195136`) and `eva/collision-check` into `main` (2026-12-01)
-- [ ] Set up the Ubuntu laptop with two checkouts: our `main` for sim, Zi's `1195136` for the robot (`docs/ROBOT_DAY.md`)
+- [x] Set up a robot computer with two checkouts: our `main` for sim, Zi's `1195136` for the robot. Done on the team desktop instead of a laptop (2026-12-01, `docs/ROBOT_DAY.md`)
 
 ### 2. Week 1 sim tasks
 These four run in parallel from the nominal table values.
@@ -180,9 +189,11 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe
-The lab config only moves the arms (lift held, base still), and its source binding rejects our `main`, which changes five bound files. First sessions use Zi's untouched checkout; see `docs/ROBOT_DAY.md`. The GP80s were removed on 2026-12-01 and are expected back.
-- [ ] First session with Zi: power on, E-stop, preflight, arm-only mouse drag, save the logs
-- [ ] Ask Zi to bind our whole-body code for research runs, and for a supported path for base and lift commands
+The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`). By 2026-12-05 the base and arms moved together on the robot under our whole-body code, on a small wiping trajectory. The GP80s were removed on 2026-12-01 and are expected back.
+- [x] First session with Zi: power on, E-stop, preflight, arm-only mouse drag, save the logs (2026-12-01; 13 runs, `docs/ROBOT_REFERENCE.md`)
+- [x] Run our whole-body code on the robot with the base moving (`configs/hardware/wbik_robot/`, `scripts/rebind_research.py`); small wiping trajectory by 2026-12-05
+- [ ] Check lift tracking and height against a tape measure; it moves on the robot, but controller and height errors are unknown, and the mapping's lift direction and zero are unverified
+- [ ] Get the head camera running on the robot computer: the ZED SDK needs an NVIDIA GPU, and the team desktop only has a stub
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
 - [ ] Check the GP80 holds the pad
@@ -193,7 +204,7 @@ The lab config only moves the arms (lift held, base still), and its source bindi
 ### 5. Object pickup in sim
 Runs alongside phase 4.
 - [ ] Turn self-collision on for two-arm work
-- [ ] Detect the cube on the sim table from the head camera
+- [x] Detect the cube on the sim table from the head camera (`wiping/object_detection.py`, `--detect-objects`)
 - [ ] Check whether the wipe path crosses it, and when the hand will reach it
 - [ ] Pick it up with the left hand before the path arrives, while the right hand keeps wiping
 - [ ] Hold it clear of the right arm while the area underneath is wiped, then put it back

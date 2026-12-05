@@ -17,6 +17,7 @@ import yaml
 
 from ..interfaces.contract import validate_sensor_packet
 from ..robot.joints import JOINTS, LIFT, SIDES
+from ..robotics.control.robot import BASE_JOINTS
 from ..robot.upstream import PROJECT_ROOT, umi_revision
 from .lift_limits import FIXED_LIFT_MAX_M
 from .umi_ik import LOCKED_JOINTS, UMIPinkIK
@@ -57,7 +58,8 @@ class WholeBodyPinkIK(UMIPinkIK):
     """Reuses UMIPinkIK's target handling (track, hold, timing checks); replaces its state model."""
 
     def __init__(self, kinematics, config_path=DEFAULT_CONFIG, *, runtime_effort_limits_nm=None,
-                 base_estimate=passthrough_base_estimate, maximum_odometry_age_s=.1, base_keepout=None):
+                 runtime_velocity_bounds=None, base_estimate=passthrough_base_estimate,
+                 maximum_odometry_age_s=.1, base_keepout=None):
         try:
             import _hexfellow_collision_kernel as native
         except ImportError as error:
@@ -84,6 +86,10 @@ class WholeBodyPinkIK(UMIPinkIK):
             raise ValueError("The whole-body adapter requires a base-enabled robot profile")
         bounds = arm_velocity_bounds(settings["arm_velocity_limit_rad_s"], profile)
         bounds[LIFT] = settings["lift_velocity_limit_m_s"]
+        for name, value in (runtime_velocity_bounds or {}).items():
+            if isinstance(value, bool) or not np.isfinite(value) or value <= 0 or name not in (*JOINTS, *BASE_JOINTS):
+                raise ValueError(f"Invalid runtime velocity bound: {name}")
+            bounds[name] = min(bounds.get(name, value), value)
         self.core = PinkIKCore(config=config, base_mode="planar",
                               locked_joint_names=LOCKED_JOINTS,
                               runtime_position_bounds={LIFT: (0., FIXED_LIFT_MAX_M)},
@@ -107,7 +113,8 @@ class WholeBodyPinkIK(UMIPinkIK):
         self.maximum_odometry_age_s = float(maximum_odometry_age_s)
         self.initialized = False
         self.control_clock = None
-        self.feedback_provider = None
+        self.feedback_provider = None  # Private per-device timestamps from hardware.
+        self.odometry_provider = None  # Wheel odometry published with each encoder sample.
         self.last_result = None
         self.last_source = None
         self.last_base_state = None
@@ -160,11 +167,17 @@ class WholeBodyPinkIK(UMIPinkIK):
                                     report_timestamp_s=odometry["timestamp_s"], age_s=float(age))
         return pose, velocity
 
+    def _odometry(self, measured, odometry):
+        if odometry is None and self.odometry_provider is not None:
+            odometry = self.odometry_provider(measured)
+        return odometry
+
     def initialize_reference(self, measured, odometry=None, *, stationary_reference=False):
         """One-shot command-history seed from encoders and odometry."""
         if self.initialized:
             raise RuntimeError('Whole-body reference is already initialized; cannot rearm/reset history')
         validate_sensor_packet(measured)
+        odometry = self._odometry(measured, odometry)
         base, base_velocity = self._base_state(odometry, measured['timestamp_s'])
         q = self.vector(measured['joint_positions'], base)
         velocity = self.vector(measured['joint_velocities'], base_velocity)
@@ -218,6 +231,7 @@ class WholeBodyPinkIK(UMIPinkIK):
         validate_sensor_packet(measured)
         control_timestamp = self.control_clock() if self.control_clock else measured['timestamp_s']
         self.check_target_time(control_timestamp)
+        odometry = self._odometry(measured, odometry)
         if not self.initialized:
             self.initialize_reference(measured, odometry)
         base, base_velocity = self._base_state(odometry, control_timestamp)
@@ -227,10 +241,12 @@ class WholeBodyPinkIK(UMIPinkIK):
             if self.core.control_state == "HOLD":
                 self.core.resume_tracking()
             self.targets = self.requested_targets
+        received = self.feedback_provider(measured) if self.feedback_provider else None
+        state_timestamp = min(received.values()) if received is not None else measured['timestamp_s']
         result = self.core.step(q, self.targets, measured_velocity=velocity,
-                                state_timestamp=measured['timestamp_s'],
+                                state_timestamp=state_timestamp,
                                 control_timestamp=control_timestamp,
-                                feedback_policy="strict",
+                                feedback_received=received, feedback_policy="strict",
                                 target_twists=self.target_twists,
                                 target_accelerations=self.target_accelerations)
         if not result.executable or result.diagnostics.fault:
@@ -239,6 +255,7 @@ class WholeBodyPinkIK(UMIPinkIK):
         self.last_result = result
         self.last_source = dict(timestamp_s=measured['timestamp_s'],
                                 joint_positions=dict(measured['joint_positions']),
+                                feedback_received=dict(received) if received is not None else None,
                                 odometry=dict(odometry))
         joints = {n: float(result.positions[i]) for n, i in self.indices.items()}
         base_command = np.zeros(3) if result.base is None else np.asarray(result.base.velocity_body, dtype=float)

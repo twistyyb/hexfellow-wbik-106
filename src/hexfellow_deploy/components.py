@@ -88,6 +88,8 @@ class ControlComponent(DABaseInterface):
             manual = ManualTCPControl(executor, self.period) if self.interactive_hardware else None
             executor.ik.control_clock = time.monotonic
             executor.ik.feedback_provider = plant.received_for
+            if executor.whole_body:
+                executor.ik.odometry_provider = plant.odometry_for
             executor.ik.report['actuation'] = 'Shared MIT frame -> DA actuator owner -> native SDK or MuJoCo torque servo'
             state = dict(state, phase='initialized')
             self.status.put(state, timeout=.01)

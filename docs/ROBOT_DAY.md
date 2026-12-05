@@ -18,7 +18,7 @@ To run our own code on the robot later, Zi has to bind it (`python -m hexfellow_
 ## 1. Laptop setup (once, before robot day)
 
 ```bash
-sudo apt-get update && sudo apt-get install -y build-essential libeigen3-dev git curl
+sudo apt-get update && sudo apt-get install -y build-essential libeigen3-dev git curl openssh-server
 curl -LsSf https://astral.sh/uv/install.sh | sh     # then open a new terminal
 git clone https://github.com/twistyyb/hexfellow-wbik-106.git ~/hexfellow-wbik-106
 cd ~/hexfellow-wbik-106
@@ -51,6 +51,14 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python -m hexfellow_deploy.cl
   --set timing.control_period_s=0.01 \
   --output "runs/preflight_$(date +%Y%m%d_%H%M%S)"
 ```
+
+### The team desktop (set up 2026-12-01)
+
+`brybry@192.168.123.110`, Ubuntu 25.10, 16 cores, AMD GPU. Both checkouts are built and the robot SDK is installed in `~/hexfellow-robot`. The repo was pushed there from a Mac over SSH, since the desktop has no GitHub login.
+
+The lab config's preflight imports the ZED head-camera SDK even with `--no-camera`, and the real SDK needs an NVIDIA GPU. So `~/projects/ZED_camera/.venv` holds a **stub** `pyzed.sl` that imports and raises on any use, which is enough for the preflight check. Nothing in the bound files changed. Always launch with `--no-camera` on this desktop. Delete `~/projects/ZED_camera` to undo; tell Zi it's there.
+
+The robot cable is on `enp2s0` (not the config's default `enp3s0`); all three controllers answered ping there. The CPU runs in power-saving mode, and the sim logs about 20 "control budget exceeded" warnings a second (6-8 ms cycles); try the Performance power mode before a robot run.
 
 ## 2. Connecting to the robot
 

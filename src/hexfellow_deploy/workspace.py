@@ -27,9 +27,15 @@ def build_shared_executor(metadata, period_s):
     from hexfellow_deploy.control.base_motion import BaseMotionConfig
     from hexfellow_deploy.robot.assembly import load_assembly
     from hexfellow_deploy.robot.kinematics import Kinematics
+    from hexfellow_deploy.robotics.control.robot import BASE_JOINTS
     robot = metadata['robot']
     kin = Kinematics(Path(robot['urdf']), load_assembly(Path(robot['assembly'])))
+    bounds = dict(metadata['velocity_bounds'])
+    limits = metadata.get('actuation_limits')
+    if limits is not None:
+        # Deployment base caps; only the whole-body IK has base coordinates to apply them to.
+        bounds.update(zip(BASE_JOINTS, (limits['base_linear'], limits['base_linear'], limits['base_angular'])))
     return PoseExecutor(kin, dt=period_s, controller_config=metadata['controller'],
                         base_motion=BaseMotionConfig.load(metadata['base_motion']),
                         runtime_effort_limits_nm=metadata['effort_limits_nm'],
-                        runtime_velocity_bounds=metadata['velocity_bounds'])
+                        runtime_velocity_bounds=bounds)

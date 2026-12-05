@@ -6,6 +6,7 @@ The same executor receives physical encoder packets from either transport.
 """
 import time
 import numpy as np
+import yaml
 from scipy.spatial.transform import Rotation
 
 from ..interfaces.contract import validate_sensor_packet
@@ -31,8 +32,18 @@ class PoseExecutor:
         self.base_motion = BaseMotionConfig.load() if base_motion is None else base_motion
         if min(self.base_motion.ramp_s, self.base_motion.settle_s) < dt:
             raise ValueError("Base ramps and settle time must be at least one controller tick")
-        self.ik = UMIPinkIK(kinematics, controller_config, runtime_effort_limits_nm=runtime_effort_limits_nm,
-                            runtime_velocity_bounds=runtime_velocity_bounds)
+        from hexfellow_deploy.robotics.control.motion_profile import load_motion_profile
+        profile = load_motion_profile(yaml.safe_load(open(controller_config))['motion_profile'])
+        # A base-enabled profile runs the whole-body IK: odometry in, body-frame base velocity out.
+        self.whole_body = profile.base_control_enabled
+        if self.whole_body:
+            from .whole_body_ik import WholeBodyPinkIK
+            self.ik = WholeBodyPinkIK(kinematics, controller_config, runtime_effort_limits_nm=runtime_effort_limits_nm,
+                                      runtime_velocity_bounds=runtime_velocity_bounds)
+        else:
+            joint_bounds = None if runtime_velocity_bounds is None else {n: runtime_velocity_bounds[n] for n in JOINTS}
+            self.ik = UMIPinkIK(kinematics, controller_config, runtime_effort_limits_nm=runtime_effort_limits_nm,
+                                runtime_velocity_bounds=joint_bounds)
         if not np.isclose(dt, self.ik.dt, atol=1e-12, rtol=0):
             raise ValueError("Executor cadence must match the UMI motion profile")
         self.dt = self.ik.dt
@@ -53,7 +64,13 @@ class PoseExecutor:
         self.hold(measured)
         self.startup = CarryStartup(self.ik, preset, measured)
 
+    def refuse_in_whole_body(self, what):
+        if self.whole_body:
+            raise ValueError(f'{what} is fixed-base only: its targets are robot-relative, and whole-body '
+                             'targets are in the odometry frame. Use a whole-body trajectory.')
+
     def submit(self, action, measured):
+        self.refuse_in_whole_body('Policy action')
         if self.startup is not None and not self.startup.complete:
             raise ValueError("Complete carrying startup before submitting policy actions")
         if action.skill is not None:
@@ -129,6 +146,7 @@ class PoseExecutor:
         Keep the original input deadline, never renew it from a cached request.
         Existing base acceleration bounds also apply to release and expiration.
         """
+        self.refuse_in_whole_body('Manual base velocity')
         velocity = np.asarray(velocity_body, dtype=float)
         remaining = float(expires_s)-time.monotonic()
         if (velocity.shape != (3,) or not np.isfinite(velocity).all()
@@ -146,6 +164,7 @@ class PoseExecutor:
         This is commanded travel, not odometry. Preserve both arm references
         and gripper commands. Never disguise a scan vector as an object estimate.
         """
+        self.refuse_in_whole_body('Scan pulse')
         delta = np.asarray(delta_xy_m, dtype=float)
         if delta.shape != (2,) or not np.isfinite(delta).all() or not np.isfinite(yaw_rad):
             raise ValueError('Scan pulse must contain finite XY and yaw')
@@ -189,8 +208,11 @@ class PoseExecutor:
 
     def _tick(self, measured):
         validate_sensor_packet(measured)
-        positions, ik_diagnostic = self.ik.step(measured)
-        command = {"joint_positions": positions, "base_velocity_body": [0., 0., 0.],
+        if self.whole_body:
+            positions, base, ik_diagnostic = self.ik.step(measured)
+        else:
+            (positions, ik_diagnostic), base = self.ik.step(measured), [0., 0., 0.]
+        command = {"joint_positions": positions, "base_velocity_body": list(base),
                    "gripper_open": inactive_absent_grippers(self.gripper, measured)}
         diagnostic = {"arrived": False, "mode": "hold", "needs_observation": self.needs_observation,
                       "ik_status": ik_diagnostic.status}
