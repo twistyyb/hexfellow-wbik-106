@@ -1,0 +1,54 @@
+# Step 1, stand-still wipe in the air: the right hand drops 10 cm, then makes 6 wiping strokes (12 cm
+# forward and back, 2.5 s each way) while creeping 12 cm to the left; the base should stay parked.
+# Hand-relative, odometry frame (x forward, y left, z up). Run: scripts/robot_run.sh sim|robot <this file>
+name: robot_wipe_still
+frame: start
+hands:
+  right:
+  - {type: hold, duration: 3.0}
+  - type: line
+    by: [0.0, 0.0, -0.1]
+    duration: 4.0
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.12, 0.01, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.12, 0.01, 0.0]
+    duration: 2.5
+  - {type: hold, duration: 2.0}
+  - type: line
+    to: [0.0, 0.0, 0.0]
+    duration: 6.0
+  - {type: hold, duration: 3.0}
+  left: hold
+options: {idle_arm: hold_in_base}
