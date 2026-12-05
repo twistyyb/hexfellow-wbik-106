@@ -1,60 +1,62 @@
-# Step 2, move a little and wipe: the same strokes creeping 32 cm left over 16 strokes, so the base carries
+# Step 2, move a little and wipe: the same 20 cm strokes creeping 32 cm left over 16 strokes, so the base carries
 # the hand sideways (~2 cm/s); then back to the start; 58 s.
 # Starts after the runtime's carry startup (forearms forward, hand ~1.0 m high and ~0.5 m in front);
 # from the hanging start a Cartesian target bends the elbow into its -54 deg limit instead.
 # Hand-relative, odometry frame (x forward, y left, z up). Run: scripts/robot_run.sh sim|robot <this file>
+# Base reference averaged over 10 s and weighted 1000/500 so the base glides instead of rocking with each
+# stroke (on 2026-12-05 the base rocked 5 cm per stroke, halving the arm's sweep).
 name: robot_wipe_move
 frame: start
 hands:
   right:
   - {type: hold, duration: 2.0}
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.1, 0.02, 0.0]
+    by: [0.2, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.1, 0.02, 0.0]
+    by: [-0.2, 0.02, 0.0]
     duration: 2.5
   - {type: hold, duration: 2.0}
   - type: line
@@ -68,3 +70,6 @@ options:
   arm_posture_scale: 5
   base_damping_linear: 1000
   base_damping_yaw: 500
+  base_reference_window_s: 10.0
+  base_reference_cost: 1000
+  base_reference_yaw_cost: 500
