@@ -70,7 +70,7 @@ def summarize(folder):
     trajectories = [r['diagnostic']['trajectory'] for r in rows if r['diagnostic'].get('trajectory')]
     if trajectories:
         last = trajectories[-1]
-        print(f"  trajectory {last.get('name')}: reached {last.get('time_s', 0):.1f} of {last.get('duration_s') or 0:.1f} s,"
+        print(f"  trajectory {last.get('name')}: reached {last.get('time_s') or 0:.1f} of {last.get('duration_s') or 0:.1f} s,"
               f" finished {last.get('finished')}")
     base = [r['reference']['base_velocity_body'] for r in rows]
     print(f'  base command: max |v| {max(math.hypot(b[0], b[1]) for b in base):.3f} m/s, max |w| {max(abs(b[2]) for b in base):.3f} rad/s')
