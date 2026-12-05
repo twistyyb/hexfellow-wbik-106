@@ -95,8 +95,10 @@ class FeedbackTopic(NumericTopic):
                 *encode_odometry(value.get('odometry'))]
 
     def decode(self, a):
-        value = dict(measured=decode_sensor(a[:33]), received=dict(zip(GROUPS, a[33:37].tolist())),
-                     odometry=decode_odometry(a[39:48]))
+        value = dict(measured=decode_sensor(a[:33]), received=dict(zip(GROUPS, a[33:37].tolist())))
+        odometry = decode_odometry(a[39:48])
+        if odometry is not None:
+            value['odometry'] = odometry
         sequence = integer(a[37])
         if sequence >= 0:
             value.update(publication_sequence=sequence, published_s=float(a[38]))
