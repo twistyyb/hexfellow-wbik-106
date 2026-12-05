@@ -228,10 +228,8 @@ class PoseExecutor:
         trajectory_time = None
         if self.trajectory is not None and self.startup is not None and self.startup.complete:
             self.startup = None   # the carry pose is reached; the trajectory starts from it
-        if self.trajectory is not None and self.startup is None:
-            clock = self.ik.control_clock or (lambda: measured['timestamp_s'])
-            if self.trajectory.started_s is None:
-                self.trajectory.start(clock())   # building can take tens of ms; stamp the targets after it
+        clock = self.ik.control_clock or (lambda: measured['timestamp_s'])
+        if self.trajectory is not None and self.startup is None and self.trajectory.started_s is not None:
             trajectory_time = self.trajectory.step(clock())
         if self.whole_body:
             positions, base, ik_diagnostic = self.ik.step(measured)
@@ -247,6 +245,11 @@ class PoseExecutor:
                 diagnostic['trajectory'] = dict(self.trajectory.report(), time_s=None)
             return command, diagnostic
         if self.trajectory is not None:
+            if self.trajectory.started_s is None:
+                # Building takes tens of ms: do it after this tick's solve, so the next tick reads fresh
+                # feedback (on the robot a build before the solve aged the feedback past its limit).
+                self.trajectory.start(clock())
+                trajectory_time = 0.
             diagnostic.update(mode='trajectory', trajectory=dict(self.trajectory.report(), time_s=trajectory_time))
             return command, diagnostic
         if self.manual_base_command is not None:
