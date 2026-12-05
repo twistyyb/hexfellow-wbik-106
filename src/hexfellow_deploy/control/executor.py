@@ -221,7 +221,9 @@ class PoseExecutor:
     def _tick(self, measured):
         validate_sensor_packet(measured)
         trajectory_time = None
-        if self.trajectory is not None:
+        if self.trajectory is not None and self.startup is not None and self.startup.complete:
+            self.startup = None   # the carry pose is reached; the trajectory starts from it
+        if self.trajectory is not None and self.startup is None:
             clock = self.ik.control_clock or (lambda: measured['timestamp_s'])
             if self.trajectory.started_s is None:
                 self.trajectory.start(clock())   # building can take tens of ms; stamp the targets after it
@@ -234,11 +236,13 @@ class PoseExecutor:
                    "gripper_open": inactive_absent_grippers(self.gripper, measured)}
         diagnostic = {"arrived": False, "mode": "hold", "needs_observation": self.needs_observation,
                       "ik_status": ik_diagnostic.status}
-        if self.trajectory is not None:
-            diagnostic.update(mode='trajectory', trajectory=dict(self.trajectory.report(), time_s=trajectory_time))
-            return command, diagnostic
         if self.startup is not None:
             diagnostic.update(self.startup.update(measured))
+            if self.trajectory is not None:
+                diagnostic['trajectory'] = dict(self.trajectory.report(), time_s=None)
+            return command, diagnostic
+        if self.trajectory is not None:
+            diagnostic.update(mode='trajectory', trajectory=dict(self.trajectory.report(), time_s=trajectory_time))
             return command, diagnostic
         if self.manual_base_command is not None:
             velocity, expires = self.manual_base_command

@@ -1,16 +1,11 @@
-# Step 1, stand-still wipe in the air. The hand first moves 10 cm forward and 15 cm up into a bent-elbow
-# working pose (from the hanging start the elbow is straight, and strokes then become 60-100 deg forearm
-# rolls), then 12 strokes of 10 cm forward/back in place, small enough that the base stays parked.
-# Hand-relative, odometry frame (x forward, y left, z up). The arm is pulled toward the elbow-down rest pose
-# of the wipe lap; strong base damping. Run: scripts/robot_run.sh sim|robot <this file>
+# Step 1, stand-still wipe in the air at chest height: 12 strokes of 10 cm forward/back in place; 34 s.
+# Starts after the runtime's carry startup (forearms forward, hand ~1.0 m high and ~0.5 m in front);
+# from the hanging start a Cartesian target bends the elbow into its -54 deg limit instead.
+# Hand-relative, odometry frame (x forward, y left, z up). Run: scripts/robot_run.sh sim|robot <this file>
 name: robot_wipe_still
 frame: start
 hands:
   right:
-  - {type: hold, duration: 3.0}
-  - type: line
-    by: [0.1, 0.0, 0.15]
-    duration: 8.0
   - {type: hold, duration: 2.0}
   - type: line
     by: [0.1, 0.0, 0.0]
@@ -49,10 +44,6 @@ hands:
     by: [-0.1, 0.0, 0.0]
     duration: 2.5
   - {type: hold, duration: 2.0}
-  - type: line
-    to: [0.0, 0.0, 0.0]
-    duration: 8.0
-  - {type: hold, duration: 3.0}
   left: hold
 options:
   idle_arm: hold_in_base

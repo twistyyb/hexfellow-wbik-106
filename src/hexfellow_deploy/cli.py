@@ -34,7 +34,8 @@ def build(config_path, overrides=(), *, prompt=None, camera=True, execute_author
     if trajectory is not None:
         if prompt or 'agent' in config.interface:
             raise ValueError('A trajectory cannot share target ownership with an agent')
-        config.interface.control.startup_carry = False
+        # The carry startup (forearms forward at chest height) stays on: from the hanging start the elbow
+        # is straight and bends the wrong way under a Cartesian target. The trajectory starts from it.
         config.interface.backend.startup_lift_m = None
         config.interface.control.trajectory = str(trajectory)
     if config.interface.backend.backend == 'hardware' and not (config.interface.backend.execute and execute_authorized):
