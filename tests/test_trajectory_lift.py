@@ -22,7 +22,7 @@ class Built(Exception):
 @pytest.mark.parametrize('flags,expected', [
     (['--trajectory', str(TRAJECTORY), '--startup-lift-m', '.3'], .3),
     (['--trajectory', str(TRAJECTORY)], None),
-    (['--trajectory', str(TRAJECTORY), '--startup-lift-m', '.41'], SystemExit),
+    (['--trajectory', str(TRAJECTORY), '--startup-lift-m', '.425'], SystemExit),
     (['--trajectory', str(TRAJECTORY), '--startup-lift-m', 'nan'], SystemExit),
     (['--hold-only', '--startup-lift-m', '.3'], SystemExit)])
 def test_cli_passes_a_validated_lift_height_only_with_a_trajectory(tmp_path, monkeypatch, flags, expected):
@@ -54,7 +54,7 @@ def test_trajectory_build_selects_the_startup_lift_and_keeps_the_carry(monkeypat
     assert config.interface.backend.startup_lift_m == lift
     assert config.interface.control.startup_carry
     with pytest.raises(ValueError):
-        build(ROOT/'configs/simulation.yaml', [], camera=False, trajectory=TRAJECTORY, startup_lift_m=.41)
+        build(ROOT/'configs/simulation.yaml', [], camera=False, trajectory=TRAJECTORY, startup_lift_m=.425)
 
 
 def _run(plant, executor, contract, measured, *, step, seconds):

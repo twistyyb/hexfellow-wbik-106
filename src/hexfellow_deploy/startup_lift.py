@@ -2,9 +2,13 @@
 import math
 
 
+# Physical travel is 0.422 m (FIXED_LIFT_MAX_M); the driver needs targets 2 mm inside the device range.
+STARTUP_LIFT_MAX_M = .420
+
+
 def validate_target(target):
-    if target is not None and (not math.isfinite(target) or not .002 <= target <= .400):
-        raise ValueError('Startup lift target must be finite and within [0.002, 0.400] m')
+    if target is not None and (not math.isfinite(target) or not .002 <= target <= STARTUP_LIFT_MAX_M):
+        raise ValueError(f'Startup lift target must be finite and within [0.002, {STARTUP_LIFT_MAX_M:.3f}] m')
     return target
 
 
