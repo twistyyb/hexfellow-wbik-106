@@ -115,6 +115,7 @@ def capture(out, device, mode, count, min_corners, port):
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     find = detector(board_config())
     live = LiveView(port)
+    start = len(list(out.glob("view_*.png")))
     saved, last = [], 0.0
     print(f"capturing {count} views at {width}x{height} (left eye); live view on http://localhost:{port}; "
           "Ctrl-C to stop early", flush=True)
@@ -136,7 +137,7 @@ def capture(out, device, mode, count, min_corners, port):
             continue
         saved.append(view)
         last = time.monotonic()
-        name = out / f"view_{len(saved):02d}.png"
+        name = out / f"view_{start + len(saved):02d}.png"
         cv2.imwrite(str(name), image)
         x, y = view[:2]
         print(f"saved {name.name}: {n} corners, board centre at {x:.2f}, {y:.2f} of the image", flush=True)
@@ -159,23 +160,35 @@ def calibrate(folder, square_mm, out):
         names.append(path.name)
     if len(objects) < 10:
         raise SystemExit(f"only {len(objects)} usable views in {folder}; capture more")
-    rms, k, dist, rvecs, tvecs = cv2.calibrateCamera(objects, images, size, None, None)
-    errors = []
-    for obj, img, r, t in zip(objects, images, rvecs, tvecs):
-        projected, _ = cv2.projectPoints(obj, r, t, k, dist)
-        errors.append(float(np.sqrt(np.mean(np.sum((projected - img) ** 2, axis=-1)))))
+    flags = cv2.CALIB_FIX_ASPECT_RATIO | cv2.CALIB_ZERO_TANGENT_DIST
+    k0 = np.array([[1000., 0, size[0] / 2], [0, 1000., size[1] / 2], [0, 0, 1]])
+    keep = list(range(len(names)))
+    while True:
+        rms, k, dist, rvecs, tvecs, sd, _, per_view = cv2.calibrateCameraExtended(
+            [objects[i] for i in keep], [images[i] for i in keep], size, k0.copy(), None, flags=flags)
+        errors = dict(zip((names[i] for i in keep), per_view.ravel().tolist()))
+        bad = [i for i in keep if errors[names[i]] > 3 * np.median(list(errors.values()))]
+        if not bad:
+            break
+        print("dropped (over 3x the median view error):", ", ".join(f"{names[i]} {errors[names[i]]:.2f} px" for i in bad))
+        keep = [i for i in keep if i not in bad]
+    sd = sd.ravel()
+    points = np.concatenate([images[i].reshape(-1, 2) for i in keep])
+    lo, hi = points.min(axis=0) / size, points.max(axis=0) / size
     result = {
         "camera": "ZED 2i head camera, raw LEFT image over USB (UVC), not SDK-rectified",
         "width": size[0], "height": size[1], "K": k.tolist(),
-        "distortion": dist.ravel().tolist(), "distortion_model": "opencv k1 k2 p1 p2 k3",
-        "rms_px": rms, "views": dict(zip(names, errors)),
+        "distortion": dist.ravel().tolist(), "distortion_model": "opencv k1 k2 p1 p2 k3, p1 = p2 = 0, fx = fy",
+        "std_px": {"fx": sd[0], "cx": sd[2], "cy": sd[3]}, "rms_px": rms, "views": errors,
+        "corner_coverage": {"x": [lo[0], hi[0]], "y": [lo[1], hi[1]]},
         "board": config, "square_mm_measured": square_mm, "date": time.strftime("%Y-%m-%d"),
     }
     out = Path(out or BOARD_FILE.parent / f"zed_raw_left_intrinsics_{time.strftime('%Y%m%d')}.json")
     out.write_text(json.dumps(result, indent=1))
-    print(f"{len(objects)} views, RMS {rms:.3f} px, worst view {max(errors):.3f} px ({names[int(np.argmax(errors))]})")
-    print("K =", np.round(k, 2).tolist())
+    print(f"{len(keep)} views, RMS {rms:.3f} px")
+    print(f"f {k[0, 0]:.1f} ± {sd[0]:.1f}, cx {k[0, 2]:.1f} ± {sd[2]:.1f}, cy {k[1, 2]:.1f} ± {sd[3]:.1f} px")
     print("distortion =", np.round(dist.ravel(), 4).tolist())
+    print(f"corners cover x {lo[0]:.2f}-{hi[0]:.2f}, y {lo[1]:.2f}-{hi[1]:.2f} of the image")
     print(f"wrote {out}")
 
 
