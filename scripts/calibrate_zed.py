@@ -1,0 +1,161 @@
+"""Intrinsics of the ZED head camera's raw left image over USB (no ZED SDK), from a printed ChArUco board.
+
+    .venv/bin/python scripts/calibrate_zed.py board runs/zed_calib/board.pdf
+    .venv/bin/python scripts/calibrate_zed.py capture runs/zed_calib/images
+    .venv/bin/python scripts/calibrate_zed.py calibrate runs/zed_calib/images --square-mm 34.9
+
+`board` writes a Letter landscape page to print at 100 % (no fit to page). Measure one square with a ruler and
+pass it to `calibrate`. `capture` saves a frame each time the board is seen in a new place or size; move it over
+the whole image, near and far, tilted up to about 45 degrees. `calibrate` writes
+calibration/config/camera/zed_raw_left_intrinsics_<date>.json.
+"""
+import argparse
+import json
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from hexfellow_deploy.robotics.calibration.charuco import make_board
+
+BOARD_FILE = Path(__file__).resolve().parents[1] / "calibration/config/camera/charuco_letter_35mm.json"
+DPI = 300
+MODES = {"2k": (2208, 1242), "1080": (1920, 1080), "720": (1280, 720), "vga": (672, 376)}
+
+
+def board_config(square_mm=None):
+    config = json.loads(BOARD_FILE.read_text())
+    if square_mm:
+        scale = square_mm / 1000 / config["square_length_m"]
+        config["square_length_m"] *= scale
+        config["marker_length_m"] *= scale
+    return config
+
+
+def write_board(out):
+    config = board_config()
+    square_px = round(config["square_length_m"] * 1000 / 25.4 * DPI)
+    size = (config["squares_x"] * square_px, config["squares_y"] * square_px)
+    pattern = make_board(config).generateImage(size, marginSize=0, borderBits=config["marker_border_bits"])
+    page = np.full((round(8.5 * DPI), round(11 * DPI)), 255, np.uint8)
+    y, x = (page.shape[0] - size[1]) // 2, (page.shape[1] - size[0]) // 2
+    page[y:y + size[1], x:x + size[0]] = pattern
+    mm = DPI / 25.4
+    bar_y = y + size[1] + round(8 * mm)
+    cv2.line(page, (x, bar_y), (x + round(50 * mm), bar_y), 0, 4)
+    note = (f"Print at 100% / actual size. The bar is 50 mm; each square "
+            f"{square_px / DPI * 25.4:.1f} mm. Measure one and pass --square-mm.")
+    cv2.putText(page, note, (x + round(55 * mm), bar_y + 12), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 0, 2)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(page).save(out, dpi=(DPI, DPI), resolution=DPI)
+    print(f"{out}: print on Letter at 100 %; each square should measure {square_px / DPI * 25.4:.1f} mm")
+
+
+def detector(config):
+    return cv2.aruco.CharucoDetector(make_board(config))
+
+
+def left_image(frame):
+    return frame[:, :frame.shape[1] // 2]
+
+
+def capture(out, device, mode, count, min_corners):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    width, height = MODES[mode]
+    cap = cv2.VideoCapture(device)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    find = detector(board_config())
+    saved, last = [], 0.0
+    print(f"capturing {count} views at {width}x{height} (left eye); Ctrl-C to stop early", flush=True)
+    while len(saved) < count:
+        ok, frame = cap.read()
+        if not ok:
+            raise RuntimeError(f"no frame from {device}")
+        image = left_image(frame)
+        if image.shape[:2] != (height, width):
+            raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {width}x{height}")
+        corners, ids, _, _ = find.detectBoard(image)
+        n = 0 if ids is None else len(ids)
+        if n < min_corners or time.monotonic() - last < 1.0:
+            continue
+        points = corners.reshape(-1, 2) / (width, height)
+        view = np.r_[points.mean(axis=0), np.log(np.ptp(points, axis=0).prod() + 1e-6) / 4]
+        if saved and min(np.linalg.norm(view - v) for v in saved) < 0.08:
+            continue
+        saved.append(view)
+        last = time.monotonic()
+        name = out / f"view_{len(saved):02d}.png"
+        cv2.imwrite(str(name), image)
+        annotated = image.copy()
+        cv2.aruco.drawDetectedCornersCharuco(annotated, corners, ids)
+        cv2.imwrite(str(out / "latest_annotated.jpg"), annotated)
+        x, y = view[:2]
+        print(f"saved {name.name}: {n} corners, board centre at {x:.2f}, {y:.2f} of the image", flush=True)
+    cap.release()
+
+
+def calibrate(folder, square_mm, out):
+    config = board_config(square_mm)
+    board, find = make_board(config), detector(config)
+    objects, images, names, size = [], [], [], None
+    for path in sorted(Path(folder).glob("view_*.png")):
+        image = cv2.imread(str(path))
+        size = image.shape[1::-1]
+        corners, ids, _, _ = find.detectBoard(image)
+        if ids is None or len(ids) < 8:
+            continue
+        obj, img = board.matchImagePoints(corners, ids)
+        objects.append(obj)
+        images.append(img)
+        names.append(path.name)
+    if len(objects) < 10:
+        raise SystemExit(f"only {len(objects)} usable views in {folder}; capture more")
+    rms, k, dist, rvecs, tvecs = cv2.calibrateCamera(objects, images, size, None, None)
+    errors = []
+    for obj, img, r, t in zip(objects, images, rvecs, tvecs):
+        projected, _ = cv2.projectPoints(obj, r, t, k, dist)
+        errors.append(float(np.sqrt(np.mean(np.sum((projected - img) ** 2, axis=-1)))))
+    result = {
+        "camera": "ZED 2i head camera, raw LEFT image over USB (UVC), not SDK-rectified",
+        "width": size[0], "height": size[1], "K": k.tolist(),
+        "distortion": dist.ravel().tolist(), "distortion_model": "opencv k1 k2 p1 p2 k3",
+        "rms_px": rms, "views": dict(zip(names, errors)),
+        "board": config, "square_mm_measured": square_mm, "date": time.strftime("%Y-%m-%d"),
+    }
+    out = Path(out or BOARD_FILE.parent / f"zed_raw_left_intrinsics_{time.strftime('%Y%m%d')}.json")
+    out.write_text(json.dumps(result, indent=1))
+    print(f"{len(objects)} views, RMS {rms:.3f} px, worst view {max(errors):.3f} px ({names[int(np.argmax(errors))]})")
+    print("K =", np.round(k, 2).tolist())
+    print("distortion =", np.round(dist.ravel(), 4).tolist())
+    print(f"wrote {out}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("board").add_argument("out")
+    p = sub.add_parser("capture")
+    p.add_argument("out")
+    p.add_argument("--device", default="/dev/video0")
+    p.add_argument("--mode", choices=MODES, default="1080")
+    p.add_argument("--count", type=int, default=30)
+    p.add_argument("--min-corners", type=int, default=12)
+    p = sub.add_parser("calibrate")
+    p.add_argument("folder")
+    p.add_argument("--square-mm", type=float, required=True)
+    p.add_argument("--out")
+    a = parser.parse_args()
+    if a.command == "board":
+        write_board(a.out)
+    elif a.command == "capture":
+        capture(a.out, a.device, a.mode, a.count, a.min_corners)
+    else:
+        calibrate(a.folder, a.square_mm, a.out)
+
+
+if __name__ == "__main__":
+    main()
