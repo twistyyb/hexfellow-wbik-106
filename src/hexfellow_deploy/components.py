@@ -209,6 +209,7 @@ class ControlComponent(DABaseInterface):
                         mit=encode_mit(executor.ik.last_result.mit),
                         reference_velocity={n:float(executor.ik.last_result.velocity[i]) for n,i in executor.ik.indices.items()},
                         source_received=plant.received_for(measured),
+                        odometry=plant.odometry_for(measured) if executor.whole_body else None,
                         active_tcp_targets={side: dict(position_m=pose.translation.tolist(), rotation=pose.rotation.tolist())
                             for side,pose in manual.targets.items()} if manual is not None and manual.targets is not None
                         else None if executor.target is None or executor.requires_base else {
