@@ -1,18 +1,18 @@
-"""Live run panel: camera streams, the run's stages and progress, base path and faults, in a browser.
+"""Live run panel: the planned trajectory in 2D (top view), where the robot is on it, velocity dots,
+stage and progress, in a browser. scripts/robot_run.sh starts it and opens it on the monitor.
 
-Reads only files the runtime already writes (the newest run folder under --runs) and the cameras, so it
-never talks to the controller. Run it niced on spare cores so it doesn't load the control loop:
+Reads only files the runtime writes (the newest run under --runs, or runs/preview.json before GO), never
+the controller. Dots on the planned paths are 0.5 s apart, so their spacing shows the planned speed.
 
-  nice -n 15 taskset -c 12-15 .venv/bin/python scripts/run_panel.py --runs runs
-  then open http://<desktop>:8080
+  nice -n 15 .venv/bin/python scripts/run_panel.py --runs runs --no-cameras
+  then open http://localhost:8080
 
-Cameras: every /dev/video* that delivers frames (the ZED head camera works as a plain webcam, left image
-shown; RealSense colour streams too). --cameras 0,4 picks devices; --no-cameras turns video off.
+Cameras (optional): every /dev/video* that delivers frames; --cameras picks devices.
 """
 import argparse
 import glob
 import json
-import os
+import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +22,11 @@ import cv2
 import numpy as np
 import yaml
 
+ROOT = Path(__file__).resolve().parents[1]
+CARRY_QUAT = [0.7071067811865476, 0, 0.7071067811865476, 0]   # configs/hardware/keyboard_carry_ik.yaml
+PREFIX = ['Connect to the robot', 'Locate the table (ArUco later; measured by hand today)',
+          'Adjust lift height', 'Raise arms (carry pose)']
+
 
 def describe(segment):
     kind = segment.get('type', '?')
@@ -29,59 +34,94 @@ def describe(segment):
         return f"hold {segment['duration']:g} s"
     if kind == 'line':
         step = segment.get('by') or segment.get('to')
-        word = 'by' if 'by' in segment else 'to'
-        return f"move {word} [{', '.join(f'{x:+.2f}' for x in step)}] m"
+        return f"move [{', '.join(f'{x:+.2f}' for x in step)}] m"
     if kind == 'circle':
-        return f"circles r {100 * segment['radius']:g} cm x{segment.get('turns', 1):g}"
+        return f"circles r {100 * segment['radius']:g} cm"
     return kind
 
 
 def stages_for(document):
-    """[(label, start_s, end_s)] for the trajectory's right hand, or one stage for a wiping lap."""
-    if document.get('source') == 'wipe_lap':
-        return [('wipe the table', 0., None)]
-    hands = document.get('hands', {})
-    segments = hands.get('right') if isinstance(hands.get('right'), list) else None
-    if segments is None:
+    """[(label, start_s, end_s)] of the trajectory: its own 'stages', else one per right-hand segment."""
+    if document.get('stages'):
+        return [tuple(s) for s in document['stages']]
+    segments = (document.get('hands') or {}).get('right')
+    if not isinstance(segments, list):
         return [('trajectory', 0., None)]
     stages, t = [], 0.
     for segment in segments:
-        stroke = segment.get('type') == 'line' and 'by' in segment and abs(segment['by'][0]) > 1e-9 \
-            and stages and stages[-1][0].startswith('wiping strokes')
-        starts_strokes = segment.get('type') == 'line' and 'by' in segment and abs(segment['by'][0]) > 1e-9 \
-            and abs(segment['by'][2]) < 1e-9
-        if stroke:
-            count = int(stages[-1][0].split('x')[-1]) + 1
-            stages[-1] = (f'wiping strokes x{count}', stages[-1][1], t + segment['duration'], stages[-1][-1])
-        elif starts_strokes:
-            stages.append(('wiping strokes x1', t, t + segment['duration'], describe(segment)))
-        else:
-            stages.append((describe(segment), t, t + segment['duration']))
+        stages.append((describe(segment), t, t + segment['duration']))
         t += segment['duration']
-    return [(stage[3], stage[1], stage[2]) if stage[0] == 'wiping strokes x1' else stage[:3] for stage in stages]
+    return stages
+
+
+def plan(document, lift_m):
+    """Planned hand and base paths in the odometry frame, from the nominal carry pose at this lift."""
+    from scipy.spatial.transform import Rotation
+    from hexfellow_deploy.trajectory import FollowOptions, trajectory_from_spec
+    from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+    rotation = Rotation.from_quat(CARRY_QUAT).as_matrix()
+    z = 0.87837152 + lift_m - .30
+    start = {side: (np.array([0.5059, sign * 0.2453, z]), rotation) for side, sign in (('left', 1), ('right', -1))}
+    options = FollowOptions.from_dict(document.get('options'))
+    trajectory = trajectory_from_spec(document, start, base_xy_yaw=np.zeros(3))
+    reference = None
+    if options.base_reference:
+        reference = auto_base_reference(trajectory, np.zeros(3), window_s=options.base_reference_window_s,
+                                        lead_s=options.base_reference_lead_s,
+                                        sideways_only=options.base_reference_sideways_only,
+                                        sideways_from_s=options.base_reference_sideways_from_s)
+    times = np.arange(0., trajectory.duration + .05, .1)
+    hand = [[round(float(t), 2), *np.round(trajectory.sample(t)['right'].position, 4).tolist()] for t in times]
+    base = [] if reference is None else [[round(float(t), 2), *np.round(reference(t), 4).tolist()] for t in times]
+    return dict(duration_s=float(trajectory.duration), hand=hand, base=base)
 
 
 class RunWatcher:
-    """Latest state of the newest run folder, refreshed a few times a second."""
+    """Latest state of the newest run (or the preview before GO), refreshed a few times a second."""
 
     def __init__(self, runs):
+        from hexfellow_deploy.robot.assembly import load_assembly
+        from hexfellow_deploy.robot.kinematics import Kinematics
+        self.kinematics = Kinematics(ROOT / 'robot_resources/urdf/maver_x4_gp80_zed_40deg.urdf',
+                                     load_assembly(ROOT / 'configs/hardware/lab_robot/assembly.yaml'))
         self.runs, self.state, self.lock = Path(runs), {}, threading.Lock()
-        self.folder, self.offset, self.path, self.document, self.rows = None, 0, [], None, 0
-        self.last = None
+        self.key = None
+        self.plan, self.plan_error = None, None
 
-    def newest(self):
+    def source(self):
+        """(key, folder or None, trajectory path, lift, mode) of what to show."""
         folders = [Path(p) for p in glob.glob(str(self.runs / '*')) if (Path(p) / 'invocation.json').exists()]
-        return max(folders, key=lambda p: p.stat().st_mtime) if folders else None
+        folder = max(folders, key=lambda p: (p / 'invocation.json').stat().st_mtime) if folders else None
+        preview = self.runs / 'preview.json'
+        if preview.exists() and (folder is None or preview.stat().st_mtime > (folder / 'invocation.json').stat().st_mtime):
+            data = json.loads(preview.read_text())
+            return (f'preview {preview.stat().st_mtime}', None, data['trajectory'], data.get('lift'), data.get('mode'))
+        if folder is None:
+            return None
+        data = json.loads((folder / 'invocation.json').read_text())
+        mode = 'robot' if 'interface.backend.backend=hardware' in data.get('overrides', []) else 'sim'
+        return (folder.name, folder, data.get('trajectory'), data.get('startup_lift_m'), mode)
 
-    def reset(self, folder):
-        self.folder, self.offset, self.path, self.rows, self.last = folder, 0, [], 0, None
-        invocation = json.loads((folder / 'invocation.json').read_text())
-        self.invocation = invocation
-        source = invocation.get('trajectory')
-        self.document = yaml.safe_load(Path(source).read_text()) if source and Path(source).exists() else None
+    def reset(self, key, trajectory, lift):
+        self.key, self.offset, self.rows, self.last = key, 0, 0, None
+        self.trail, self.hand_trail, self.hand_speed, self.previous_hand = [], [], None, None
+        self.plan, self.plan_error, self.document = None, None, None
+        if trajectory and Path(trajectory).exists():
+            self.document = yaml.safe_load(Path(trajectory).read_text())
+            try:
+                self.plan = plan(self.document, .422 if lift is None else lift)
+            except Exception as error:
+                self.plan_error = f'no 2D plan: {error}'
 
-    def read_rows(self):
-        path = self.folder / 'control.jsonl'
+    def hand_now(self, row):
+        self.kinematics.update(row['measured']['joint_positions'])
+        p = self.kinematics.pose('right').translation
+        o = row['odometry']['odom']
+        c, s = math.cos(o[2]), math.sin(o[2])
+        return np.array([o[0] + c * p[0] - s * p[1], o[1] + s * p[0] + c * p[1], p[2]])
+
+    def read_rows(self, folder):
+        path = folder / 'control.jsonl'
         if not path.exists():
             return
         with path.open('rb') as stream:
@@ -98,60 +138,69 @@ class RunWatcher:
                 continue
             self.rows += 1
             self.last = row
-            odometry = row.get('odometry')
-            if odometry and (not self.path or self.rows % 10 == 0):
-                self.path.append(odometry['odom'][:2])
+            if row.get('odometry') and self.rows % 10 == 0:
+                hand = self.hand_now(row)
+                if self.previous_hand is not None:
+                    dt = row['started_s'] - self.previous_hand[1]
+                    self.hand_speed = float(np.linalg.norm(hand - self.previous_hand[0]) / max(dt, 1e-3))
+                self.previous_hand = (hand, row['started_s'])
+                self.trail.append(row['odometry']['odom'])
+                self.hand_trail.append(np.round(hand, 4).tolist())
 
     def refresh(self):
-        folder = self.newest()
-        if folder is None:
+        source = self.source()
+        if source is None:
             return
-        if folder != self.folder:
-            self.reset(folder)
-        self.read_rows()
-        finals = {}
-        for name in ('control_final.json', 'backend_final.json', 'termination.json'):
-            file = folder / name
-            if file.exists():
-                try:
-                    finals[name] = json.loads(file.read_text())
-                except ValueError:
-                    pass
+        key, folder, trajectory, lift, mode = source
+        if key != self.key:
+            self.reset(key, trajectory, lift)
+        fault, closed, log = None, False, ''
+        if folder is not None:
+            self.read_rows(folder)
+            for name in ('control_final.json', 'backend_final.json'):
+                file = folder / name
+                if file.exists():
+                    try:
+                        final = json.loads(file.read_text())
+                    except ValueError:
+                        continue
+                    fault = fault or final.get('fault')
+                    closed = closed or final.get('phase') in ('closed', 'fault')
+            logfile = Path(f'{folder}.log')
+            if logfile.exists() and self.rows == 0:
+                log = logfile.read_text(errors='replace')
         row = self.last or {}
         diagnostic = row.get('diagnostic', {})
-        trajectory = diagnostic.get('trajectory') or {}
-        t, duration = trajectory.get('time_s'), trajectory.get('duration_s')
-        stages = [('connect to the robot', None, None), ('locate the table', None, None)]
-        plan = stages_for(self.document) if self.document else []
-        fault = (finals.get('control_final.json') or {}).get('fault') or (finals.get('backend_final.json') or {}).get('fault')
-        closed = (finals.get('control_final.json') or {}).get('phase') in ('closed', 'fault')
-        current = 0 if self.rows == 0 else 2
-        listed = []
-        for index, (label, start, end) in enumerate(stages + plan + [('finished, holding', None, None)]):
-            listed.append(dict(label=label, start_s=start, end_s=end))
-        if t is not None:
-            for index, (label, start, end) in enumerate(plan):
-                if end is None or t < end or index == len(plan) - 1:
-                    current = 2 + index
-                    break
-            if trajectory.get('finished'):
-                current = len(listed) - 1
-        table = 'no table today' if not self.document or self.document.get('source') != 'wipe_lap' else 'from configs/scenes/wipe_table.yaml (measured)'
-        listed[1]['label'] += f' ({table})'
-        progress = None if t is None or not duration else min(1., t / duration)
-        timing = row.get('timing') or {}
+        progress = diagnostic.get('trajectory') or {}
+        t, duration = progress.get('time_s'), progress.get('duration_s')
+        steps = stages_for(self.document) if self.document else []
+        stages = [dict(label=l) for l in PREFIX] + [dict(label=l, start_s=a, end_s=b) for l, a, b in steps] + \
+                 [dict(label='Finished: holding')]
+        stages[2]['label'] += ' (stays locked)' if lift is None else f' to {lift:g} m'
+        if folder is None:
+            current = -1
+        elif self.rows == 0:
+            current = 3 if 'Startup lift complete' in log else 2 if 'Startup lift: positioning' in log else 0
+        elif t is None or diagnostic.get('mode', '').startswith('startup'):
+            current = 3
+        elif progress.get('finished'):
+            current = len(stages) - 1
+        else:
+            current = next((4 + i for i, (_, a, b) in enumerate(steps) if b is None or t < b), len(stages) - 2)
+        odometry = row.get('odometry') or {}
+        measured = row.get('measured')
         with self.lock:
             self.state = dict(
-                run=folder.name,
-                mode='robot' if 'interface.backend.backend=hardware' in self.invocation.get('overrides', []) else 'simulation',
-                trajectory=trajectory.get('name') or (self.document or {}).get('name'),
-                stages=listed, current=current, progress=progress, time_s=t, duration_s=duration,
-                ticks=self.rows, ik_mode=diagnostic.get('mode'), ik_status=diagnostic.get('ik_status'),
-                interval_ms=row.get('interval_ms'), solve_ms=timing.get('elapsed_ms'),
-                feedback_age_ms=None if not row else 1000 * (row['started_s'] - row['measured']['timestamp_s']),
+                key=key, run=folder.name if folder else 'planned, waiting for GO', mode=mode,
+                trajectory=(self.document or {}).get('name'), plan=self.plan, plan_error=self.plan_error,
+                stages=stages, current=current, time_s=t, duration_s=duration or (self.plan or {}).get('duration_s'),
+                progress=None if t is None or not duration else min(1., t / duration),
+                ik_mode=diagnostic.get('mode'), interval_ms=row.get('interval_ms'),
+                lift_m=None if not measured else measured['joint_positions'].get('maver_x4_asm_URDF_joint_1'),
+                odometry=odometry.get('odom'), body_velocity=odometry.get('body_velocity'),
                 base_command=(row.get('reference') or {}).get('base_velocity_body'),
-                odometry=(row.get('odometry') or {}).get('odom'), path=self.path[-2000:],
-                fault=fault, closed=closed, updated_s=time.time())
+                hand=self.hand_trail[-1] if self.hand_trail else None, hand_speed=self.hand_speed,
+                trail=self.trail[-3000:], hand_trail=self.hand_trail[-3000:], fault=fault, closed=closed)
 
     def snapshot(self):
         with self.lock:
@@ -170,7 +219,7 @@ class RunWatcher:
 class Camera:
     def __init__(self, device, fps, width):
         self.device, self.period, self.width = device, 1. / fps, width
-        self.jpeg, self.lock, self.error = None, threading.Lock(), None
+        self.jpeg, self.lock = None, threading.Lock()
 
     def run(self):
         capture = cv2.VideoCapture(self.device)
@@ -178,65 +227,76 @@ class Camera:
             began = time.monotonic()
             ok, frame = capture.read()
             if not ok:
-                self.error = 'no frames'
                 time.sleep(1.)
                 capture.release()
                 capture = cv2.VideoCapture(self.device)
                 continue
             height, width = frame.shape[:2]
-            if width >= 2 * height * 1.5:          # ZED side-by-side stereo: keep the left image
+            if width >= 3 * height:          # ZED side-by-side stereo: keep the left image
                 frame = frame[:, :width // 2]
-            scale = self.width / frame.shape[1]
-            frame = cv2.resize(frame, (self.width, int(frame.shape[0] * scale)))
+            frame = cv2.resize(frame, (self.width, int(frame.shape[0] * self.width / frame.shape[1])))
             ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
                 with self.lock:
-                    self.jpeg, self.error = encoded.tobytes(), None
+                    self.jpeg = encoded.tobytes()
             time.sleep(max(0., self.period - (time.monotonic() - began)))
 
 
 def find_cameras(selected):
     if selected is not None:
         return [int(x) if x.isdigit() else x for x in selected.split(',') if x]
-    devices = sorted(glob.glob('/dev/video*'), key=lambda p: int(p.rsplit('video', 1)[1]))
     found = []
-    for device in devices or range(3):   # macOS: first indices
+    for device in sorted(glob.glob('/dev/video*'), key=lambda p: int(p.rsplit('video', 1)[1])):
         capture = cv2.VideoCapture(device)
-        ok = capture.isOpened() and capture.read()[0]
-        capture.release()
-        if ok:
+        if capture.isOpened() and capture.read()[0]:
             found.append(device)
+        capture.release()
     return found
 
 
 PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Robot run</title><style>
-body{font:14px system-ui,sans-serif;margin:16px;background:#111;color:#eee}h1{font-size:18px;margin:0 0 8px}
-.grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}.cams img{width:49%;margin:0 1% 8px 0;border:1px solid #333}
+body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{font-size:18px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px}canvas{background:#181818;border:1px solid #333;width:100%}
 .stage{padding:6px 8px;margin:3px 0;border-radius:4px;background:#222}.done{color:#8b8}.now{background:#2a4d7a;font-weight:600}
-.bar{height:22px;background:#222;border-radius:4px;overflow:hidden}.fill{height:100%;background:#4a9;transition:width .3s}
-.fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse}td{padding:2px 8px 2px 0}
-canvas{background:#1a1a1a;border:1px solid #333}</style></head><body>
-<h1 id=title>Waiting for a run</h1><div class=grid><div class=cams id=cams></div><div>
-<div class=bar><div class=fill id=fill style=width:0></div></div><div id=pct></div><div id=fault></div><div id=stages></div>
-<h1 style=margin-top:12px>Base path (odometry, top view)</h1><canvas id=map width=320 height=320></canvas>
-<table id=numbers></table></div></div><script>
-const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('')||'No cameras';
-function fmt(x,d=1){return x==null?'-':(typeof x=='number'?x.toFixed(d):x)}
-async function tick(){let s=await (await fetch('/status')).json();if(!s.run){setTimeout(tick,500);return}
-document.getElementById('title').textContent=`${s.mode.toUpperCase()} run ${s.run}: ${s.trajectory||'no trajectory'}`;
-let p=s.progress;document.getElementById('fill').style.width=(p==null?0:100*p)+'%';
-document.getElementById('pct').textContent=p==null?'not started':`${(100*p).toFixed(0)}%  (${fmt(s.time_s)} / ${fmt(s.duration_s)} s)`;
-document.getElementById('fault').innerHTML=s.fault?`<div class=fault>FAULT: ${s.fault}</div>`:(s.closed?'<div class=stage>Run closed</div>':'');
-document.getElementById('stages').innerHTML=s.stages.map((g,i)=>`<div class="stage ${i<s.current?'done':''} ${i==s.current?'now':''}">${i<s.current?'&#10003; ':''}${g.label}${g.start_s!=null?` <small>(${fmt(g.start_s,0)}-${fmt(g.end_s,0)} s)</small>`:''}</div>`).join('');
-let n=[['IK mode',s.ik_mode],['IK status',s.ik_status],['Ticks',s.ticks],['Tick interval ms',fmt(s.interval_ms)],['Solve ms',fmt(s.solve_ms)],
-['Feedback age ms',fmt(s.feedback_age_ms)],['Base cmd vx vy wz',s.base_command?s.base_command.map(x=>x.toFixed(3)).join(' '):'-'],
-['Odometry x y yaw',s.odometry?s.odometry.map(x=>x.toFixed(3)).join(' '):'-']];
-document.getElementById('numbers').innerHTML=n.map(r=>`<tr><td>${r[0]}</td><td>${r[1]??'-'}</td></tr>`).join('');
-let c=document.getElementById('map').getContext('2d');c.clearRect(0,0,320,320);c.strokeStyle='#333';c.strokeRect(160,0,0,320);c.strokeRect(0,160,320,0);
-let k=320/3;c.strokeStyle='#4a9';c.beginPath();(s.path||[]).forEach((q,i)=>{let x=160-q[1]*k,y=160-q[0]*k;i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
-if(s.odometry){let o=s.odometry,x=160-o[1]*k,y=160-o[0]*k;c.fillStyle='#fc6';c.beginPath();c.arc(x,y,5,0,7);c.fill();
-c.strokeStyle='#fc6';c.beginPath();c.moveTo(x,y);c.lineTo(x-Math.sin(o[2])*15,y-Math.cos(o[2])*15);c.stroke()}
-setTimeout(tick,250)}tick()</script></body></html>"""
+.bar{height:22px;background:#222;border-radius:4px;overflow:hidden}.fill{height:100%;background:#4a9;width:0;transition:width .3s}
+.fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse;margin-top:8px}td{padding:2px 10px 2px 0}
+.big{font-size:22px;margin:6px 0}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
+<h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
+<div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
+<span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span></div><div class=cams id=cams></div></div>
+<div><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
+<div id=stages></div><table id=numbers></table></div></div><script>
+const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
+const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
+function draw(s){const c=$('map').getContext('2d'),W=1000,H=760;c.clearRect(0,0,W,H);if(!s.plan)return;
+const pts=[[0,0]].concat(s.plan.hand.map(p=>[p[1],p[2]]),s.plan.base.map(p=>[p[1],p[2]]),(s.trail||[]).map(p=>[p[0],p[1]]));
+let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const m=.45,x0=Math.min(...xs)-m,x1=Math.max(...xs)+m,y0=Math.min(...ys)-m,y1=Math.max(...ys)+m;
+const k=Math.min(W/(y1-y0),H/(x1-x0));const P=(x,y)=>[W/2-(y-(y0+y1)/2)*k,H/2-(x-(x0+x1)/2)*k];
+c.strokeStyle='#2a2a2a';c.fillStyle='#666';c.font='14px system-ui';for(let g=Math.ceil(x0*5)/5;g<x1;g+=.2){let a=P(g,y0),b=P(g,y1);c.beginPath();c.moveTo(0,a[1]);c.lineTo(W,a[1]);c.stroke();c.fillText(g.toFixed(1)+' m fwd',4,a[1]-3)}
+for(let g=Math.ceil(y0*5)/5;g<y1;g+=.2){let a=P(x0,g);c.beginPath();c.moveTo(a[0],0);c.lineTo(a[0],H);c.stroke();c.fillText(g.toFixed(1),a[0]+3,H-5)}
+const line=(q,color,w,dash)=>{c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.stroke();c.setLineDash([])};
+const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%5)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
+line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
+const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');
+line(s.trail||[],'#4d8',3);line(s.hand_trail||[],'#fff',1.5);
+let o=s.odometry||[0,0,0],cs=Math.cos(o[2]),sn=Math.sin(o[2]),B=(x,y)=>P(o[0]+cs*x-sn*y,o[1]+sn*x+cs*y);
+c.strokeStyle='#4d8';c.lineWidth=2;let a=B(0,0);c.beginPath();c.arc(a[0],a[1],.399*k,0,7);c.stroke();c.beginPath();c.moveTo(...B(.309,.25));c.lineTo(...B(.309,-.25));c.stroke();
+c.fillStyle='#4d8';c.beginPath();c.arc(a[0],a[1],6,0,7);c.fill();
+if(s.body_velocity){let v=s.body_velocity,e=B(v[0]*5,v[1]*5);c.strokeStyle='#f55';c.lineWidth=4;c.beginPath();c.moveTo(...a);c.lineTo(...e);c.stroke();c.fillStyle='#f55';c.fillText('base velocity x5 s',e[0]+5,e[1])}
+if(s.hand){let q=P(s.hand[0],s.hand[1]);c.fillStyle='#fff';c.beginPath();c.arc(q[0],q[1],7,0,7);c.fill()}}
+async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
+$('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
+$('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
+$('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
+$('pct').textContent=s.progress==null?`trajectory ${f(s.duration_s,0)} s`:`${(100*s.progress).toFixed(0)}%  (${f(s.time_s,0)} / ${f(s.duration_s,0)} s)`;
+$('fault').innerHTML=s.fault?`<div class=fault>${s.fault}</div>`:(s.closed?'<div class=stage>Run closed</div>':'')+(s.plan_error?`<div class=fault>${s.plan_error}</div>`:'');
+$('stages').innerHTML=s.stages.map((g,i)=>`<div class="stage ${i<s.current?'done':''} ${i==s.current?'now':''}">${i<s.current?'&#10003; ':''}${g.label}${g.start_s!=null?` <small>(${g.start_s.toFixed(0)}-${g.end_s==null?'':g.end_s.toFixed(0)} s)</small>`:''}</div>`).join('');
+let v=s.body_velocity;let n=[['Lift height',f(s.lift_m,3)+' m'],['Base speed',v?(Math.hypot(v[0],v[1])*100).toFixed(1)+' cm/s':'-'],
+['Hand speed',s.hand_speed==null?'-':(s.hand_speed*100).toFixed(1)+' cm/s'],['Hand height',s.hand?f(s.hand[2])+' m':'-'],
+['Base forward / left / yaw',s.odometry?`${f(s.odometry[0])} / ${f(s.odometry[1])} m / ${(s.odometry[2]*57.3).toFixed(1)} deg`:'-'],
+['Tick interval',f(s.interval_ms,1)+' ms'],['Controller',s.ik_mode||'-']];
+$('numbers').innerHTML=n.map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td></tr>`).join('');draw(s)}}catch(e){}setTimeout(tick,250)}tick()
+</script></body></html>"""
 
 
 def main():
@@ -254,8 +314,8 @@ def main():
                                           for i, d in enumerate(find_cameras(args.cameras))}
     for camera in cameras.values():
         threading.Thread(target=camera.run, daemon=True).start()
-    print('Cameras:', {k: c.device for k, c in cameras.items()} or 'none', flush=True)
     page = PAGE.replace('CAMERAS', json.dumps(list(cameras))).encode()
+    last_view = [0.]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -265,7 +325,10 @@ def main():
             if self.path == '/':
                 self.reply(200, 'text/html', page)
             elif self.path == '/status':
+                last_view[0] = time.monotonic()
                 self.reply(200, 'application/json', json.dumps(watcher.snapshot()).encode())
+            elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)
+                self.reply(200, 'text/plain', b'yes' if time.monotonic() - last_view[0] < 5 else b'no')
             elif self.path.startswith('/video/') and self.path[7:] in cameras:
                 camera = cameras[self.path[7:]]
                 self.send_response(200)
@@ -290,7 +353,8 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
-    print(f'Panel: http://0.0.0.0:{args.port}  (runs: {Path(args.runs).resolve()})', flush=True)
+    print(f'Panel: http://localhost:{args.port}  (runs: {Path(args.runs).resolve()}, cameras: '
+          f'{[c.device for c in cameras.values()] or "none"})', flush=True)
     ThreadingHTTPServer(('0.0.0.0', args.port), Handler).serve_forever()
 
 

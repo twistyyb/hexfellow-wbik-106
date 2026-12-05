@@ -40,6 +40,19 @@ print(int(max(lengths) + 25) if lengths else 600)   # 25 s covers the carry star
 EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp
+mkdir -p runs
+cp "$trajectory" "runs/$name.yaml"; trajectory=runs/$name.yaml
+# The 2D panel (planned trajectory, then progress): start it if needed, show the plan, open it on the monitor.
+printf '{"trajectory": "%s", "lift": %s, "mode": "%s"}\n' "$PWD/$trajectory" "${lift[1]:-null}" "$mode" > runs/preview.json
+if ! curl -s -m 2 localhost:8080/watched >/dev/null; then
+  pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
+  nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
+  sleep 3
+fi
+echo "Trajectory view: http://localhost:8080"
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 localhost:8080/watched)" != yes ]; then
+  (xdg-open http://localhost:8080 >/dev/null 2>&1 &)
+fi
 common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"}
         --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then

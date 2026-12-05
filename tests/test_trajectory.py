@@ -231,3 +231,19 @@ def test_wipe_side_builder_drives_forward_then_only_slides_sideways():
     late = [reference(t) for t in np.linspace(options.base_reference_sideways_from_s + 6, trajectory.duration, 40)]
     assert max(abs(p[0] - 0.3) for p in late) < 1e-6
     assert abs(late[-1][1] + 0.36) < 1e-3
+
+
+def test_run_panel_plans_the_wipe_with_the_approach_in_two_dimensions():
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, WORKSPACE / f"scripts/{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    wipe, panel = load("make_wipe_side"), load("run_panel")
+    document = wipe.build(0.2, 0.36)
+    plan = panel.plan(document, 0.31)
+    labels = [label for label, _, _ in panel.stages_for(document)]
+    assert labels[0].startswith("Approach") and labels[-1].startswith("Wipe")
+    assert abs(plan["base"][-1][1] - 0.2) < 1e-3 and abs(plan["base"][-1][2] + 0.36) < 1e-3
+    hand_x = [row[1] for row in plan["hand"] if row[0] > document["stages"][-1][1] + 2]
+    assert max(hand_x) - min(hand_x) > 0.19
