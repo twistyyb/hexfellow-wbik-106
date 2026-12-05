@@ -222,8 +222,10 @@ class PoseExecutor:
         validate_sensor_packet(measured)
         trajectory_time = None
         if self.trajectory is not None:
-            trajectory_time = self.trajectory.step(self.ik.control_clock() if self.ik.control_clock
-                                                   else measured['timestamp_s'])
+            clock = self.ik.control_clock or (lambda: measured['timestamp_s'])
+            if self.trajectory.started_s is None:
+                self.trajectory.start(clock())   # building can take tens of ms; stamp the targets after it
+            trajectory_time = self.trajectory.step(clock())
         if self.whole_body:
             positions, base, ik_diagnostic = self.ik.step(measured)
         else:
