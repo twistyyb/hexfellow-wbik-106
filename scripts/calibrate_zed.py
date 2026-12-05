@@ -179,14 +179,14 @@ def calibrate(folder, square_mm, out):
         "camera": "ZED 2i head camera, raw LEFT image over USB (UVC), not SDK-rectified",
         "width": size[0], "height": size[1], "K": k.tolist(),
         "distortion": dist.ravel().tolist(), "distortion_model": "opencv k1 k2 p1 p2 k3, p1 = p2 = 0, fx = fy",
-        "std_px": {"fx": sd[0], "cx": sd[2], "cy": sd[3]}, "rms_px": rms, "views": errors,
+        "std_px": {"f": sd[1], "cx": sd[2], "cy": sd[3]}, "rms_px": rms, "views": errors,
         "corner_coverage": {"x": [lo[0], hi[0]], "y": [lo[1], hi[1]]},
         "board": config, "square_mm_measured": square_mm, "date": time.strftime("%Y-%m-%d"),
     }
     out = Path(out or BOARD_FILE.parent / f"zed_raw_left_intrinsics_{time.strftime('%Y%m%d')}.json")
     out.write_text(json.dumps(result, indent=1))
     print(f"{len(keep)} views, RMS {rms:.3f} px")
-    print(f"f {k[0, 0]:.1f} ± {sd[0]:.1f}, cx {k[0, 2]:.1f} ± {sd[2]:.1f}, cy {k[1, 2]:.1f} ± {sd[3]:.1f} px")
+    print(f"f {k[0, 0]:.1f} ± {sd[1]:.1f}, cx {k[0, 2]:.1f} ± {sd[2]:.1f}, cy {k[1, 2]:.1f} ± {sd[3]:.1f} px")
     print("distortion =", np.round(dist.ravel(), 4).tolist())
     print(f"corners cover x {lo[0]:.2f}-{hi[0]:.2f}, y {lo[1]:.2f}-{hi[1]:.2f} of the image")
     print(f"wrote {out}")
