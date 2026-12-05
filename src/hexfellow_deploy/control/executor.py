@@ -73,6 +73,11 @@ class PoseExecutor:
     def start_carry(self, preset, measured):
         from .startup_pose import CarryStartup
         self.hold(measured)
+        if self.whole_body:
+            # The arms reach the carry pose alone; keep the whole-body IK from driving the base to help
+            # (on the robot it lurched to 0.35 m/s and tripped the overspeed check).
+            self.ik.set_base_reference(self.ik.base_estimate_pose(), position_cost=5000., yaw_cost=2500.)
+            self.ik.set_base_damping(1000., 500.)
         self.startup = CarryStartup(self.ik, preset, measured)
 
     def refuse_in_whole_body(self, what):
