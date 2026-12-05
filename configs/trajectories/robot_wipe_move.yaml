@@ -1,63 +1,63 @@
-# Step 2, move a little and wipe: same working pose and strokes, creeping 32 cm left over 16 strokes,
-# so the base carries the hand sideways (~1.6 cm/s); then everything comes back.
-# Hand-relative, odometry frame (x forward, y left, z up). The arm is pulled toward the elbow-down rest pose
-# of the wipe lap. Run: scripts/robot_run.sh sim|robot <this file>
+# Step 2, move a little and wipe: the stand-still wipe's working pose (10 cm forward, 15 cm up) and 10 cm
+# strokes, creeping 32 cm left over 16 strokes, so the base carries the hand sideways (~1.6 cm/s); then
+# everything comes back. Hand-relative, odometry frame (x forward, y left, z up); elbow-down rest pose,
+# strong base damping. Run: scripts/robot_run.sh sim|robot <this file>
 name: robot_wipe_move
 frame: start
 hands:
   right:
   - {type: hold, duration: 3.0}
   - type: line
-    by: [0.25, 0.0, 0.15]
+    by: [0.1, 0.0, 0.15]
     duration: 8.0
   - {type: hold, duration: 2.0}
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [0.12, 0.02, 0.0]
+    by: [0.1, 0.02, 0.0]
     duration: 2.5
   - type: line
-    by: [-0.12, 0.02, 0.0]
+    by: [-0.1, 0.02, 0.0]
     duration: 2.5
   - {type: hold, duration: 2.0}
   - type: line
@@ -69,3 +69,5 @@ options:
   idle_arm: hold_in_base
   right_arm_rest_rad: [-1.729, 0.66, -1.338, 1.703, 1.748, -0.671, 0.718]
   arm_posture_scale: 5
+  base_damping_linear: 1000
+  base_damping_yaw: 500
