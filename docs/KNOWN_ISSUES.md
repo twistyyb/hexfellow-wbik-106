@@ -76,6 +76,7 @@ Not fully audited: most of `calibration/docs/`, `HAND_V15_SKILLS.md`, and the la
 ## macOS
 - **Works:** IK, single-process sim and the benchmark case above. Headless self-test passes. [ran]
 - **Tests:** expect 447 passed (432 before `tests/test_whole_body.py`), 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
+  On 2026-12-05 (`b0cd9b9`): 511 passed, 36 failed, 3 skipped. 22 failures are the Mac causes above. The other 14 fail on any OS: `tests/test_manual_base.py` and `tests/test_scan_pulse.py` build `PoseExecutor` with `object.__new__` and don't set `whole_body`, which `d7d0b83` added (`control/executor.py:38`), so they raise `AttributeError` before checking anything. The runtime always runs the constructor and is unaffected. Fix: `obj.whole_body = False` in both fixtures; Bryan may already have it locally. [ran]
 - **Full runtime:** fails stock. With fork, `MUJOCO_GL=cgl` and stubbed Linux scheduler calls, it ran headless in sim but slowly (83-86 Hz instead of 100), measured in a few short runs on a loaded machine. [ran] Those workarounds aren't in the repo.
 - **Hardware and ROS 2:** use Linux.
 
