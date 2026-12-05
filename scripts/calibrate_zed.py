@@ -2,16 +2,19 @@
 
     .venv/bin/python scripts/calibrate_zed.py board runs/zed_calib/board.pdf
     .venv/bin/python scripts/calibrate_zed.py capture runs/zed_calib/images
-    .venv/bin/python scripts/calibrate_zed.py calibrate runs/zed_calib/images --square-mm 34.9
+    .venv/bin/python scripts/calibrate_zed.py calibrate runs/zed_calib/images --square-mm 33.5
 
 `board` writes a Letter landscape page to print at 100 % (no fit to page). Measure one square with a ruler and
 pass it to `calibrate`. `capture` saves a frame each time the board is seen in a new place or size; move it over
-the whole image, near and far, tilted up to about 45 degrees. `calibrate` writes
+the whole image, near and far, tilted up to about 45 degrees. While it runs, http://localhost:8090 shows the camera
+with the detected board (on another computer: ssh -L 8090:localhost:8090 <desktop>). `calibrate` writes
 calibration/config/camera/zed_raw_left_intrinsics_<date>.json.
 """
 import argparse
 import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
@@ -61,7 +64,49 @@ def left_image(frame):
     return frame[:, :frame.shape[1] // 2]
 
 
-def capture(out, device, mode, count, min_corners):
+class LiveView:
+    """The newest annotated frame as an MJPEG stream on localhost."""
+    def __init__(self, port):
+        self.jpeg, self.lock = None, threading.Lock()
+        view = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.end_headers()
+                try:
+                    while True:
+                        with view.lock:
+                            jpeg = view.jpeg
+                        if jpeg:
+                            self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n")
+                        time.sleep(0.1)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def show(self, image, corners, ids, saved_views, count):
+        small = cv2.resize(image, (960, round(960 * image.shape[0] / image.shape[1])))
+        scale = 960 / image.shape[1]
+        for x, y, _ in saved_views:
+            cv2.circle(small, (round(x * small.shape[1]), round(y * small.shape[0])), 8, (255, 160, 0), -1)
+        if ids is not None:
+            cv2.aruco.drawDetectedCornersCharuco(small, corners * scale, ids, (0, 255, 0))
+        n = 0 if ids is None else len(ids)
+        text = f"saved {len(saved_views)}/{count}   corners {n}"
+        cv2.putText(small, text, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 5)
+        cv2.putText(small, text, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
+        with self.lock:
+            self.jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])[1].tobytes()
+
+
+def capture(out, device, mode, count, min_corners, port):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     width, height = MODES[mode]
@@ -69,8 +114,10 @@ def capture(out, device, mode, count, min_corners):
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     find = detector(board_config())
+    live = LiveView(port)
     saved, last = [], 0.0
-    print(f"capturing {count} views at {width}x{height} (left eye); Ctrl-C to stop early", flush=True)
+    print(f"capturing {count} views at {width}x{height} (left eye); live view on http://localhost:{port}; "
+          "Ctrl-C to stop early", flush=True)
     while len(saved) < count:
         ok, frame = cap.read()
         if not ok:
@@ -79,6 +126,7 @@ def capture(out, device, mode, count, min_corners):
         if image.shape[:2] != (height, width):
             raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {width}x{height}")
         corners, ids, _, _ = find.detectBoard(image)
+        live.show(image, corners, ids, saved, count)
         n = 0 if ids is None else len(ids)
         if n < min_corners or time.monotonic() - last < 1.0:
             continue
@@ -90,9 +138,6 @@ def capture(out, device, mode, count, min_corners):
         last = time.monotonic()
         name = out / f"view_{len(saved):02d}.png"
         cv2.imwrite(str(name), image)
-        annotated = image.copy()
-        cv2.aruco.drawDetectedCornersCharuco(annotated, corners, ids)
-        cv2.imwrite(str(out / "latest_annotated.jpg"), annotated)
         x, y = view[:2]
         print(f"saved {name.name}: {n} corners, board centre at {x:.2f}, {y:.2f} of the image", flush=True)
     cap.release()
@@ -144,6 +189,7 @@ def main():
     p.add_argument("--mode", choices=MODES, default="1080")
     p.add_argument("--count", type=int, default=30)
     p.add_argument("--min-corners", type=int, default=12)
+    p.add_argument("--port", type=int, default=8090)
     p = sub.add_parser("calibrate")
     p.add_argument("folder")
     p.add_argument("--square-mm", type=float, required=True)
@@ -152,7 +198,7 @@ def main():
     if a.command == "board":
         write_board(a.out)
     elif a.command == "capture":
-        capture(a.out, a.device, a.mode, a.count, a.min_corners)
+        capture(a.out, a.device, a.mode, a.count, a.min_corners, a.port)
     else:
         calibrate(a.folder, a.square_mm, a.out)
 
