@@ -60,8 +60,22 @@ def detector(config):
     return cv2.aruco.CharucoDetector(make_board(config))
 
 
-def left_image(frame):
-    return frame[:, :frame.shape[1] // 2]
+class ZedLeft:
+    """The ZED's left image over USB at one of MODES."""
+    def __init__(self, device="/dev/video0", mode="1080"):
+        self.device, (self.width, self.height) = device, MODES[mode]
+        self.cap = cv2.VideoCapture(device)
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * self.width)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+
+    def read(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            raise RuntimeError(f"no frame from {self.device}")
+        image = frame[:, :frame.shape[1] // 2]
+        if image.shape[:2] != (self.height, self.width):
+            raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {self.width}x{self.height}")
+        return image
 
 
 class LiveView:
@@ -91,28 +105,23 @@ class LiveView:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def show(self, image, corners, ids, saved_views, count):
-        small = cv2.resize(image, (960, round(960 * image.shape[0] / image.shape[1])))
-        scale = 960 / image.shape[1]
-        for x, y, _ in saved_views:
-            cv2.circle(small, (round(x * small.shape[1]), round(y * small.shape[0])), 8, (255, 160, 0), -1)
-        if ids is not None:
-            cv2.aruco.drawDetectedCornersCharuco(small, corners * scale, ids, (0, 255, 0))
-        n = 0 if ids is None else len(ids)
-        text = f"saved {len(saved_views)}/{count}   corners {n}"
+    def publish(self, small, text):
+        """`small`: an already drawn image about 960 px wide; `text` goes on top."""
         cv2.putText(small, text, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 5)
         cv2.putText(small, text, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
         with self.lock:
             self.jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])[1].tobytes()
 
 
+def shrink(image, width=960):
+    return cv2.resize(image, (width, round(width * image.shape[0] / image.shape[1]))), width / image.shape[1]
+
+
 def capture(out, device, mode, count, min_corners, port):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    width, height = MODES[mode]
-    cap = cv2.VideoCapture(device)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    zed = ZedLeft(device, mode)
+    width, height = zed.width, zed.height
     find = detector(board_config())
     live = LiveView(port)
     start = len(list(out.glob("view_*.png")))
@@ -120,15 +129,15 @@ def capture(out, device, mode, count, min_corners, port):
     print(f"capturing {count} views at {width}x{height} (left eye); live view on http://localhost:{port}; "
           "Ctrl-C to stop early", flush=True)
     while len(saved) < count:
-        ok, frame = cap.read()
-        if not ok:
-            raise RuntimeError(f"no frame from {device}")
-        image = left_image(frame)
-        if image.shape[:2] != (height, width):
-            raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {width}x{height}")
+        image = zed.read()
         corners, ids, _, _ = find.detectBoard(image)
-        live.show(image, corners, ids, saved, count)
         n = 0 if ids is None else len(ids)
+        small, scale = shrink(image)
+        for x, y, _ in saved:
+            cv2.circle(small, (round(x * small.shape[1]), round(y * small.shape[0])), 8, (255, 160, 0), -1)
+        if ids is not None:
+            cv2.aruco.drawDetectedCornersCharuco(small, corners * scale, ids, (0, 255, 0))
+        live.publish(small, f"saved {len(saved)}/{count}   corners {n}")
         if n < min_corners or time.monotonic() - last < 1.0:
             continue
         points = corners.reshape(-1, 2) / (width, height)
@@ -141,7 +150,7 @@ def capture(out, device, mode, count, min_corners, port):
         cv2.imwrite(str(name), image)
         x, y = view[:2]
         print(f"saved {name.name}: {n} corners, board centre at {x:.2f}, {y:.2f} of the image", flush=True)
-    cap.release()
+    zed.cap.release()
 
 
 def calibrate(folder, square_mm, out):
