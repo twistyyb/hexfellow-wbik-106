@@ -107,5 +107,5 @@ Keep it short; ask in person.
 
 - Can we get our whole-body code bound for research runs (it changes five bound files), and what does Zi want to see first?
 - Base and lift under our control: is there a supported path, and what speed limits does Zi want? (The lab config runs the base at 0.4 m/s at most.)
-- When are the GP80 grippers going back on? We need one to hold the eraser.
+- The GP80s are not coming back; the UMI grippers hold the eraser. Can grip mode hold for a whole side (about 130 s) or a lap, and does the base E-stop cut the grippers' 12 V?
 - How should we report or share logs after each session?
