@@ -9,10 +9,11 @@ TEMPLATE = Path(__file__).resolve().parents[1] / 'configs/trajectories/robot_wip
 APPROACH_SPEED_M_S = .05
 SETTLE_S = 6.   # longer than half the 10 s base-reference window
 STROKE_M, STROKE_S = .2, 2.5
+PITCH_DOWN_DEG = 49.   # gripper axis below horizontal, toward the far edge
 CREEP_PER_STROKE_M = .012   # 2.5x the passes of the original 3 cm; smaller scrubs each spot more times
 
 
-def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M):
+def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M, pitch_deg=PITCH_DOWN_DEG):
     if not 0 <= forward_m <= 1.5:
         raise ValueError('--forward must be within [0, 1.5] m')
     if not .06 <= abs(right_m) <= 1.5:
@@ -21,6 +22,9 @@ def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M):
         raise ValueError('--creep must be within [0.005, 0.05] m per stroke')
     document = yaml.safe_load(TEMPLATE.read_text())
     segments = document['hands']['right']
+    if not 40 <= pitch_deg <= 52:
+        raise ValueError('--pitch must be 40 to 52 deg below horizontal (the wrist limits elsewhere)')
+    next(s for s in segments if 'rotate' in s)['rotate']['angle_deg'] = float(pitch_deg)
     first = next(i for i, s in enumerate(segments) if s.get('by') == [0.1, 0.0, 0.0])
     approach = [{'type': 'hold', 'duration': 1.0}]
     if forward_m > 0:
@@ -46,9 +50,10 @@ def main():
     parser.add_argument('--forward', type=float, required=True)
     parser.add_argument('--right', type=float, default=.36)
     parser.add_argument('--creep', type=float, default=CREEP_PER_STROKE_M)
+    parser.add_argument('--pitch', type=float, default=PITCH_DOWN_DEG)
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
-    document = build(args.forward, args.right, args.creep)
+    document = build(args.forward, args.right, args.creep, args.pitch)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     print(f'wipe: drive {args.forward:.2f} m forward, then wipe {abs(args.right):.2f} m '
           f'{"right" if args.right > 0 else "left"}, {args.creep * 100:.1f} cm sideways per stroke')
