@@ -10,7 +10,7 @@ import uuid
 
 
 def build(config_path, overrides=(), *, prompt=None, camera=True, execute_authorized=False, respect_policy_limits=False,
-          interactive_ik=False, agent_component=None, trajectory=None):
+          interactive_ik=False, agent_component=None, trajectory=None, startup_lift_m=None):
     from hydra.utils import instantiate
     from omegaconf import OmegaConf
     from .manager import InterfaceManager
@@ -36,7 +36,9 @@ def build(config_path, overrides=(), *, prompt=None, camera=True, execute_author
             raise ValueError('A trajectory cannot share target ownership with an agent')
         # The carry startup (forearms forward at chest height) stays on: from the hanging start the elbow
         # is straight and bends the wrong way under a Cartesian target. The trajectory starts from it.
-        config.interface.backend.startup_lift_m = None
+        # The lift moves only before the carry, with the arms held, then stays braked at the reached height.
+        from .startup_lift import validate_target
+        config.interface.backend.startup_lift_m = validate_target(startup_lift_m)
         config.interface.control.trajectory = str(trajectory)
     if config.interface.backend.backend == 'hardware' and not (config.interface.backend.execute and execute_authorized):
         raise ValueError('Hardware requires --execute --confirm-onsite-ready')
@@ -189,12 +191,22 @@ def main():
     parser.add_argument('--no-camera', action='store_true', help='Controller-only simulation diagnostic')
     parser.add_argument('--interactive-ik', action='store_true', help='Mouse-drag TCP viewer; hardware requires explicit execution and local configuration')
     parser.add_argument('--trajectory', help='Play this trajectory YAML through the whole-body IK (base-enabled deployment, e.g. configs/hardware/wbik_robot), then hold')
+    parser.add_argument('--startup-lift-m', type=float,
+                        help='With --trajectory: move the lift to this height before the carry startup, then lock it')
     parser.add_argument('--set', action='append', default=[], help='Hydra/OmegaConf dotlist override')
     args = parser.parse_args()
     if args.interactive_ik and (args.action or args.prompt or args.task):
         parser.error('--interactive-ik cannot share input with a policy or action fixture')
     if args.trajectory and (args.interactive_ik or args.action or args.prompt or args.task):
         parser.error('--trajectory cannot share input with the viewer, a policy or an action fixture')
+    if args.startup_lift_m is not None:
+        from .startup_lift import validate_target
+        if not args.trajectory:
+            parser.error('--startup-lift-m requires --trajectory')
+        try:
+            validate_target(args.startup_lift_m)
+        except ValueError as error:
+            parser.error(str(error))
     if args.trajectory:
         args.trajectory = str(Path(args.trajectory).resolve())
         if not Path(args.trajectory).is_file():
@@ -262,7 +274,7 @@ def main():
                                     prompt=args.prompt, camera=not args.no_camera, execute_authorized=args.execute,
                                     respect_policy_limits=args.respect_policy_limits, interactive_ik=args.interactive_ik,
                                     agent_component=plugin.AGENT_COMPONENT if plugin else None,
-                                    trajectory=args.trajectory)
+                                    trajectory=args.trajectory, startup_lift_m=args.startup_lift_m)
     if task and config.interface.backend.backend != 'simulation':
         raise ValueError('Catalog tasks require the simulation backend')
     duration_source = 'duration_s' if args.duration_s is not None else None
@@ -286,7 +298,8 @@ def main():
         duration_s=args.duration_s, duration_source=duration_source, settle_s=args.settle_s,
         task=args.task, catalog=args.benchmark if task else None, seed=args.seed if task else None,
         respect_policy_limits=args.respect_policy_limits, camera=not args.no_camera,
-        interactive_ik=args.interactive_ik, trajectory=args.trajectory), indent=2)+'\n')
+        interactive_ik=args.interactive_ik, trajectory=args.trajectory,
+        startup_lift_m=args.startup_lift_m), indent=2)+'\n')
     (output/'topics.json').write_text(json.dumps({n:t.name for n,t in topics.items()}, indent=2))
     action = None if args.action is None else json.loads(Path(args.action).read_text())
     finished = mp.Event()

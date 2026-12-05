@@ -3,6 +3,10 @@
 #
 #   scripts/robot_run.sh sim   configs/trajectories/robot_base_step.yaml
 #   scripts/robot_run.sh robot configs/trajectories/robot_base_step.yaml
+#   scripts/robot_run.sh robot configs/trajectories/robot_wipe_still.yaml --lift 0.30
+#
+# --lift <m> lowers the lift (0.025 m/s, arms hanging and held) to that height before the carry startup,
+# then brakes it there for the whole run. Without it the lift stays braked where it is (0.422 m at power-on).
 #
 # Refuses if another run is active, signs the current code (configs/local/base_<time>, from
 # configs/hardware/wbik_robot), runs the robot preflight, then the run. Logs: runs/<name>/ (control.jsonl,
@@ -10,6 +14,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:?sim or robot}; trajectory=${2:?trajectory YAML}
+lift=()
+if [ $# -gt 2 ]; then
+  [ $# -eq 4 ] && [ "$3" = --lift ] || { echo "usage: $0 sim|robot <trajectory.yaml> [--lift <m>]" >&2; exit 2; }
+  lift=(--startup-lift-m "$4")
+fi
 [ "$mode" = sim ] || [ "$mode" = robot ] || { echo "mode must be sim or robot" >&2; exit 2; }
 [ -f "$trajectory" ] || { echo "no trajectory $trajectory" >&2; exit 2; }
 if ps -eo comm=,args= | awk '$1 ~ /^python/ && /hexfellow_deploy.cli/' | grep -q .; then
@@ -31,12 +40,13 @@ print(int(max(lengths) + 10) if lengths else 600)
 EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp
-common=(--no-camera --trajectory "$trajectory" --duration-s "$duration"
+common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"}
         --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"
   echo "Robot run: $trajectory for up to $duration s on $HEXFELLOW_NET_INTERFACE. E-stop person ready, area clear."
+  [ ${#lift[@]} -eq 0 ] || echo "The lift first moves to ${lift[1]} m with the arms hanging: keep the hands clear of the table."
   read -r -p "Type GO to start: " answer
   [ "$answer" = GO ] || { echo "Not started."; exit 1; }
   common+=(--execute --confirm-onsite-ready)
