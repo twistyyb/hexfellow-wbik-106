@@ -46,9 +46,19 @@ def stages_for(document):
         return [('trajectory', 0., None)]
     stages, t = [], 0.
     for segment in segments:
-        stages.append((describe(segment), t, t + segment['duration']))
+        stroke = segment.get('type') == 'line' and 'by' in segment and abs(segment['by'][0]) > 1e-9 \
+            and stages and stages[-1][0].startswith('wiping strokes')
+        starts_strokes = segment.get('type') == 'line' and 'by' in segment and abs(segment['by'][0]) > 1e-9 \
+            and abs(segment['by'][2]) < 1e-9
+        if stroke:
+            count = int(stages[-1][0].split('x')[-1]) + 1
+            stages[-1] = (f'wiping strokes x{count}', stages[-1][1], t + segment['duration'], stages[-1][-1])
+        elif starts_strokes:
+            stages.append(('wiping strokes x1', t, t + segment['duration'], describe(segment)))
+        else:
+            stages.append((describe(segment), t, t + segment['duration']))
         t += segment['duration']
-    return stages
+    return [(stage[3], stage[1], stage[2]) if stage[0] == 'wiping strokes x1' else stage[:3] for stage in stages]
 
 
 class RunWatcher:

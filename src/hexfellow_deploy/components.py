@@ -95,7 +95,12 @@ class ControlComponent(DABaseInterface):
             state = dict(state, phase='initialized')
             self.status.put(state, timeout=.01)
             seed = plant.wait_ready(lambda: self.stopping)
-            executor.ik.initialize_reference(seed,stationary_reference=True)
+            if executor.whole_body:
+                # The seed comes from the backend's status, not the latest feedback row; the robot is
+                # stationary at acquisition, so the latest published odometry belongs with it.
+                executor.ik.initialize_reference(seed, plant.selected.get('odometry'), stationary_reference=True)
+            else:
+                executor.ik.initialize_reference(seed,stationary_reference=True)
             if self.startup_carry:
                 executor.start_carry(load_ik_pose(DEFAULT_STARTUP_POSE), plant.read())
             if self.trajectory:
