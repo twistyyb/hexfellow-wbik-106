@@ -36,7 +36,7 @@ import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
 hands = document.get('hands', {})
 lengths = [sum(s['duration'] for s in v) for v in hands.values() if isinstance(v, list)]
-print(int(max(lengths) + 10) if lengths else 600)
+print(int(max(lengths) + 25) if lengths else 600)   # 25 s covers the carry startup
 EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp

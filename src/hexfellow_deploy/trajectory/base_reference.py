@@ -14,13 +14,14 @@ def _yaw_of(rotation):
 
 
 def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, lead_s=0.0, step_s=0.05,
-                        keepout=None, min_clearance_m=0.03, sideways_only=False):
+                        keepout=None, min_clearance_m=0.03, sideways_only=False, sideways_from_s=0.):
     """Returns reference(t) -> np.array([x, y, yaw]) (odometry frame) for the trajectory.
 
     start_xy_yaw: the base pose at t = 0. window_s: averaging window (0 = none). lead_s: evaluate the
     reference this far ahead, so the base starts moving early. keepout: optional TableKeepOut; the
     reference is pushed out to min_clearance_m beyond it (the hard keep-out still applies on top).
-    sideways_only: keep the start's forward position and heading; only the start base frame's y moves.
+    sideways_only: from sideways_from_s on, keep the forward position and heading the reference has then;
+    only that base frame's y moves.
     """
     if not (np.isfinite(window_s) and window_s >= 0 and np.isfinite(lead_s) and lead_s >= 0):
         raise ValueError("window_s and lead_s must be finite and non-negative")
@@ -38,6 +39,12 @@ def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, le
         c, s = np.cos(yaw), np.sin(yaw)
         poses[i] = np.r_[hand.position[:2] - np.array([[c, -s], [s, c]]) @ offset, yaw]
     poses[:, 2] = np.unwrap(poses[:, 2])
+    if sideways_only:
+        held = times >= sideways_from_s - 1e-9
+        anchor = poses[held][0].copy()
+        lateral = np.array([-np.sin(anchor[2]), np.cos(anchor[2])])
+        poses[held, :2] = anchor[:2] + ((poses[held, :2] - anchor[:2]) @ lateral)[:, None] * lateral
+        poses[held, 2] = anchor[2]
     half = int(round(window_s / step_s / 2))
     if half > 0:
         # Centered average whose window narrows toward the ends, so the reference starts at the start
@@ -47,10 +54,6 @@ def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, le
         width = np.minimum(np.minimum(np.arange(n), n - 1 - np.arange(n)), half)
         lo, hi = np.arange(n) - width, np.arange(n) + width + 1
         poses = (sums[hi] - sums[lo]) / (2 * width + 1)[:, None]
-    if sideways_only:
-        lateral = np.array([-np.sin(yaw0), np.cos(yaw0)])
-        poses[:, :2] = start[:2] + ((poses[:, :2] - start[:2]) @ lateral)[:, None] * lateral
-        poses[:, 2] = yaw0
 
     def reference(t):
         t = float(np.clip(t + lead_s, 0., trajectory.duration))

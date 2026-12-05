@@ -41,7 +41,8 @@ class TrajectoryRun:
             from hexfellow_deploy.trajectory.base_reference import auto_base_reference
             self.reference = auto_base_reference(self.trajectory, base, window_s=options.base_reference_window_s,
                                                  lead_s=options.base_reference_lead_s, keepout=keepout,
-                                                 sideways_only=options.base_reference_sideways_only)
+                                                 sideways_only=options.base_reference_sideways_only,
+                                                 sideways_from_s=options.base_reference_sideways_from_s)
         ik.set_base_reference(None)   # drop the carry startup's hold; the trajectory sets its own below
         ik.set_base_damping(options.base_damping_linear, options.base_damping_yaw)
         ik.set_free_pad_roll('right', options.free_pad_roll, options.pad_roll_cost)

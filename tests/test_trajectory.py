@@ -216,3 +216,18 @@ def test_sideways_only_base_reference_keeps_forward_position_and_heading():
         assert abs(pose[2] - 0.3) < 1e-12
         assert abs((pose[:2] - [0.1, 0.2]) @ np.array([np.cos(0.3), np.sin(0.3)])) < 1e-12
     assert reference(6.)[:2] @ lateral < np.array([0.1, 0.2]) @ lateral - 0.2
+
+
+def test_wipe_side_builder_drives_forward_then_only_slides_sideways():
+    spec = importlib.util.spec_from_file_location("make_wipe_side", WORKSPACE / "scripts/make_wipe_side.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    document = module.build(0.3, 0.36)
+    options = FollowOptions.from_dict(document["options"])
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = trajectory_from_spec(document, start)
+    reference = auto_base_reference(trajectory, [0., 0., 0.], window_s=options.base_reference_window_s,
+                                    sideways_only=True, sideways_from_s=options.base_reference_sideways_from_s)
+    late = [reference(t) for t in np.linspace(options.base_reference_sideways_from_s + 6, trajectory.duration, 40)]
+    assert max(abs(p[0] - 0.3) for p in late) < 1e-6
+    assert abs(late[-1][1] + 0.36) < 1e-3
