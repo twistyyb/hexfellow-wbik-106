@@ -202,3 +202,17 @@ def test_a_trajectory_can_raise_the_arm_speed_cap_for_its_own_controller(tmp_pat
             assert max(limits) == pytest.approx(expected)
         finally:
             plant.close()
+
+
+def test_sideways_only_base_reference_keeps_forward_position_and_heading():
+    spec = {"hands": {"right": [{"type": "line", "by": [0.2, -0.3, 0.0], "duration": 6.0,
+                                 "rotate": {"axis": [0, 0, 1], "angle_deg": 20}}], "left": "hold"}}
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = SegmentTrajectory(spec, start)
+    reference = auto_base_reference(trajectory, [0.1, 0.2, 0.3], window_s=0., sideways_only=True)
+    lateral = np.array([-np.sin(0.3), np.cos(0.3)])
+    for t in np.linspace(0, 6, 13):
+        pose = reference(t)
+        assert abs(pose[2] - 0.3) < 1e-12
+        assert abs((pose[:2] - [0.1, 0.2]) @ np.array([np.cos(0.3), np.sin(0.3)])) < 1e-12
+    assert reference(6.)[:2] @ lateral < np.array([0.1, 0.2]) @ lateral - 0.2

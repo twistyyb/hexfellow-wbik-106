@@ -14,12 +14,13 @@ def _yaw_of(rotation):
 
 
 def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, lead_s=0.0, step_s=0.05,
-                        keepout=None, min_clearance_m=0.03):
+                        keepout=None, min_clearance_m=0.03, sideways_only=False):
     """Returns reference(t) -> np.array([x, y, yaw]) (odometry frame) for the trajectory.
 
     start_xy_yaw: the base pose at t = 0. window_s: averaging window (0 = none). lead_s: evaluate the
     reference this far ahead, so the base starts moving early. keepout: optional TableKeepOut; the
     reference is pushed out to min_clearance_m beyond it (the hard keep-out still applies on top).
+    sideways_only: keep the start's forward position and heading; only the start base frame's y moves.
     """
     if not (np.isfinite(window_s) and window_s >= 0 and np.isfinite(lead_s) and lead_s >= 0):
         raise ValueError("window_s and lead_s must be finite and non-negative")
@@ -46,6 +47,10 @@ def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, le
         width = np.minimum(np.minimum(np.arange(n), n - 1 - np.arange(n)), half)
         lo, hi = np.arange(n) - width, np.arange(n) + width + 1
         poses = (sums[hi] - sums[lo]) / (2 * width + 1)[:, None]
+    if sideways_only:
+        lateral = np.array([-np.sin(yaw0), np.cos(yaw0)])
+        poses[:, :2] = start[:2] + ((poses[:, :2] - start[:2]) @ lateral)[:, None] * lateral
+        poses[:, 2] = yaw0
 
     def reference(t):
         t = float(np.clip(t + lead_s, 0., trajectory.duration))

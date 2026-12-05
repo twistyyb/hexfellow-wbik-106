@@ -48,6 +48,9 @@ class FollowOptions:
     base_reference_yaw_cost: float = 50.
     base_reference_window_s: float = 3.
     base_reference_lead_s: float = 0.
+    # Keep the hand-path base reference at the start's forward position and heading, so the base only
+    # slides sideways (along a table edge) and the arm does all the reaching.
+    base_reference_sideways_only: bool = False
 
     def __post_init__(self):
         if self.idle_arm not in IDLE_ARM_MODES:

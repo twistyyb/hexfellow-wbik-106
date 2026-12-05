@@ -79,6 +79,7 @@ Set them under `options:` in the file, or override on the command line. Defaults
 | `base_reference_cost`, `base_reference_yaw_cost` (`--reference-costs P Y`) | 200, 50 | How strongly the base follows the reference |
 | `base_reference_window_s` (`--reference-window`) | 3 s | Hand-path reference: averaging window, so circles and strokes are left to the arm |
 | `base_reference_lead_s` (`--reference-lead`) | 0 s | Hand-path reference: evaluate it this far ahead |
+| `base_reference_sideways_only` | off | Hand-path reference keeps the start's forward position and heading; the base only slides sideways along the edge and the arm does the reaching |
 | `base_damping_linear`, `base_damping_yaw` (`--base-damping L Y`) | 0, 0 | Cost on base speed and yaw rate (`PinkIKCore.set_base_damping`) |
 | `idle_arm` (`--idle-arm`) | `trajectory` | `hold_in_base`: the left hand stays where it is relative to the base, so its joints stay still |
 | `free_pad_roll` (`--[no-]free-pad-roll`) | off | Lowers the cost on the right pad's rotation about its own axis to `pad_roll_cost` (`PinkIKCore.set_free_tool_roll`) |
