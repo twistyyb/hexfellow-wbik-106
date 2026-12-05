@@ -7,6 +7,10 @@ Each frame is undistorted with calibration/config/camera/zed_raw_left_intrinsics
 and their poses solved by `wiping.table_sensing.MarkerDetector`. Once a second it prints each tag's distance and
 position in the camera frame (x right, y down, z forward) and the distance between every pair of tags seen, which
 a ruler can check without any robot calibration. http://localhost:8090 shows the camera with the tags drawn.
+
+With --table, all tags seen are fitted together to the board's pose in the camera frame (tags placed with their
+printed label side toward the far edge). The live view draws the board's edges and a line 5 cm inside them, and
+the printout gives the fit error and how far each tag sits from where the table description puts it.
 """
 import argparse
 import itertools
@@ -36,6 +40,30 @@ def layout(table, dictionary, size_m):
     return MarkerLayout(dictionary, size_m, {i: np.zeros(2) for i in ids}, (0.0, 0.0))
 
 
+MARKER_TO_TABLE = np.array([[0., 1, 0], [-1, 0, 0], [0, 0, 1]])   # marker up = table x (far), marker right = -y
+
+
+def board_pose(found, tags, k):
+    """Board pose in the camera frame from every tag corner seen, and the fit's RMS in pixels."""
+    objects = np.concatenate([np.r_[tags.centers_table[d["id"]], 0] + tags.object_points() @ MARKER_TO_TABLE.T
+                              for d in found])
+    images = np.concatenate([d["corners_px"] for d in found])
+    ok, rvec, tvec = cv2.solvePnP(objects, images, k, None, flags=cv2.SOLVEPNP_IPPE)
+    if not ok:
+        return None
+    projected, _ = cv2.projectPoints(objects, rvec, tvec, k, None)
+    return rvec, tvec, float(np.sqrt(np.mean(np.sum((projected.reshape(-1, 2) - images) ** 2, axis=1))))
+
+
+def draw_board(image, rvec, tvec, k, size_m):
+    for inset, color, width in ((0.0, (255, 255, 0), 4), (0.05, (0, 200, 255), 2)):
+        half = np.asarray(size_m) / 2 - inset
+        outline = np.array([[sx * half[0], sy * half[1], 0] for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        points, _ = cv2.projectPoints(outline, rvec, tvec, k, None)
+        cv2.polylines(image, [points.reshape(-1, 1, 2).astype(np.int32)], True, color, width, cv2.LINE_AA)
+    cv2.drawFrameAxes(image, k, None, rvec, tvec, 0.15, 4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--size-m", type=float, help="black square edge of each tag, measured")
@@ -59,9 +87,13 @@ def main():
     while True:
         image = cv2.remap(zed.read(), *maps, cv2.INTER_LINEAR)
         found = sorted(find.detect(image, k), key=lambda d: d["id"])
-        small, _ = shrink(find.draw(image, found, k))
+        board = board_pose(found, tags, k) if a.table and found else None
+        find.draw(image, found, k)
+        if board:
+            draw_board(image, *board[:2], k, tags.nominal_size_m)
+        small, _ = shrink(image)
         live.publish(small, "tags " + (" ".join(f"{d['id']}:{np.linalg.norm(d['t_cam_marker']):.2f}m" for d in found)
-                                       or "none"))
+                                       or "none") + (f"   board fit {board[2]:.1f} px" if board else ""))
         if time.monotonic() - last < 1.0:
             continue
         last = time.monotonic()
@@ -76,6 +108,16 @@ def main():
         for d, e in itertools.combinations(found, 2):
             print(f"  tags {d['id']}-{e['id']}: {np.linalg.norm(d['t_cam_marker'] - e['t_cam_marker']) * 1000:.0f} mm "
                   "apart (centres)", flush=True)
+        if board:
+            rvec, tvec, rms = board
+            r = cv2.Rodrigues(rvec)[0]
+            print(f"board centre {np.linalg.norm(tvec):.3f} m away, tilted {np.degrees(np.arccos(abs(r[2, 2]))):.1f} deg, "
+                  f"fit {rms:.2f} px", flush=True)
+            for d in found:
+                seen = r.T @ (d["t_cam_marker"] - tvec.ravel())
+                off = (seen[:2] - tags.centers_table[d["id"]]) * 1000
+                print(f"  tag {d['id']} sits {off[0]:+4.0f} mm far, {off[1]:+4.0f} mm left, {seen[2] * 1000:+4.0f} mm up "
+                      "of where the table description puts it", flush=True)
 
 
 if __name__ == "__main__":
