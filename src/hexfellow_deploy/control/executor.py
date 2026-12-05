@@ -26,6 +26,9 @@ def inactive_absent_grippers(grippers, measured):
 
 
 class PoseExecutor:
+    whole_body = False
+    trajectory = None
+
     def __init__(self, kinematics, dt=.02, *, controller_config=DEFAULT_CONFIG, base_motion=None,
                  runtime_effort_limits_nm=None, runtime_velocity_bounds=None):
         self.kinematics = kinematics
