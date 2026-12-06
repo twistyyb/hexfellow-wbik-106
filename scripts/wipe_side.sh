@@ -8,7 +8,7 @@
 #   --table-height H  lift from the eraser contact calibration (configs/wiping/eraser.yaml)
 #   --press    with --table-height, lower the hand this much more, m (default 0)
 #   --pattern  zigzag (default) or circles; --radius circle radius, m (default 0.06). With circles, --creep
-#              is the sideways advance per circle. --circle-time seconds per circle (default 3; 1.5 to 10).
+#              is the sideways advance per circle. --circle-time seconds per circle (default 4.5; 1.5 to 10).
 #   --forward  how far the base drives toward the table after the carry, m. Start gap (base front to
 #              table edge) minus the gap you want to keep (about 0.03).
 #   --right    sideways wipe length, m (default 0.36; negative wipes to the left)
@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:?sim or robot}; shift
-lift= forward= right=0.36 creep=0.012 pitch=49 table= press=0 pattern=zigzag radius=0.06 circle_time=3
+lift= forward= right=0.36 creep=0.012 pitch=49 table= press=0 pattern=zigzag radius=0.06 circle_time=4.5
 while [ $# -gt 0 ]; do
   case $1 in
     --lift) lift=$2 ;; --forward) forward=$2 ;; --right) right=$2 ;; --creep) creep=$2 ;; --pitch) pitch=$2 ;; --table-height) table=$2 ;; --press) press=$2 ;;
