@@ -16,11 +16,12 @@ from .workspace import activate, build_shared_executor
 class ControlComponent(DABaseInterface):
     def __init__(self, name, request, status, frames, feedback, backend_status, workspace,
                  output, period_s, time_budget, health_timeout_s=.1, startup_carry=False,
-                 inject_every=0, inject_delay_s=0., receipts=None, interactive_hardware=False, trajectory=None):
+                 inject_every=0, inject_delay_s=0., receipts=None, interactive_hardware=False, trajectory=None, await_trajectory=False):
         super().__init__(name, [request, status, frames, feedback, backend_status]
                          +([receipts] if receipts is not None else []), time_budget)
         self.interactive_hardware = interactive_hardware
         self.trajectory = trajectory
+        self.await_trajectory = await_trajectory
         self.receipts = receipts
         self.request, self.status = request, status
         self.frames, self.feedback, self.backend_status = frames, feedback, backend_status
@@ -103,7 +104,11 @@ class ControlComponent(DABaseInterface):
                 executor.ik.initialize_reference(seed,stationary_reference=True)
             if self.startup_carry:
                 executor.start_carry(load_ik_pose(DEFAULT_STARTUP_POSE), plant.read())
-            if self.trajectory:
+            pending = None
+            if self.trajectory and self.await_trajectory:
+                from .control.pending_plan import PendingPlan
+                pending = PendingPlan(self.trajectory, output)
+            elif self.trajectory:
                 executor.start_trajectory(self.trajectory)
             self._ready.value = True
             state = dict(phase="running", diagnostic={'mode': 'startup_carry' if self.startup_carry else 'hold'},
@@ -173,6 +178,8 @@ class ControlComponent(DABaseInterface):
                     time.sleep(self.inject_delay)
                     # Read actual new feedback after the injected delay.
                     measured = plant.read()
+                if pending is not None and pending.poll(executor, measured):
+                    pending = None
                 def feedback_wait(retries):
                     nonlocal state
                     state = dict(state, phase='waiting_for_feedback', feedback_refresh_retries=retries)

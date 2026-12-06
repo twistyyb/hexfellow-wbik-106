@@ -10,7 +10,7 @@ import uuid
 
 
 def build(config_path, overrides=(), *, prompt=None, camera=True, execute_authorized=False, respect_policy_limits=False,
-          interactive_ik=False, agent_component=None, trajectory=None, startup_lift_m=None):
+          interactive_ik=False, agent_component=None, trajectory=None, startup_lift_m=None, await_trajectory=False):
     from hydra.utils import instantiate
     from omegaconf import OmegaConf
     from .manager import InterfaceManager
@@ -40,6 +40,9 @@ def build(config_path, overrides=(), *, prompt=None, camera=True, execute_author
         from .startup_lift import validate_target
         config.interface.backend.startup_lift_m = validate_target(startup_lift_m)
         config.interface.control.trajectory = str(trajectory)
+        if await_trajectory:   # hold after the lift; the carry starts when the plan file appears
+            config.interface.control.startup_carry = False
+            config.interface.control.await_trajectory = True
     if config.interface.backend.backend == 'hardware' and not (config.interface.backend.execute and execute_authorized):
         raise ValueError('Hardware requires --execute --confirm-onsite-ready')
     if config.interface.backend.backend == 'hardware':
@@ -191,6 +194,8 @@ def main():
     parser.add_argument('--no-camera', action='store_true', help='Controller-only simulation diagnostic')
     parser.add_argument('--interactive-ik', action='store_true', help='Mouse-drag TCP viewer; hardware requires explicit execution and local configuration')
     parser.add_argument('--trajectory', help='Play this trajectory YAML through the whole-body IK (base-enabled deployment, e.g. configs/hardware/wbik_robot), then hold')
+    parser.add_argument('--await-trajectory', action='store_true',
+                        help='With --trajectory: hold after the lift until that file appears (planned during the run)')
     parser.add_argument('--startup-lift-m', type=float,
                         help='With --trajectory: move the lift to this height before the carry startup, then lock it')
     parser.add_argument('--set', action='append', default=[], help='Hydra/OmegaConf dotlist override')
@@ -209,7 +214,7 @@ def main():
             parser.error(str(error))
     if args.trajectory:
         args.trajectory = str(Path(args.trajectory).resolve())
-        if not Path(args.trajectory).is_file():
+        if not args.await_trajectory and not Path(args.trajectory).is_file():
             parser.error(f'No trajectory file {args.trajectory}')
     if args.interactive_ik and not args.preflight and not os.environ.get('DISPLAY'):
         parser.error('--interactive-ik needs a desktop DISPLAY; run from a desktop terminal')
@@ -274,7 +279,8 @@ def main():
                                     prompt=args.prompt, camera=not args.no_camera, execute_authorized=args.execute,
                                     respect_policy_limits=args.respect_policy_limits, interactive_ik=args.interactive_ik,
                                     agent_component=plugin.AGENT_COMPONENT if plugin else None,
-                                    trajectory=args.trajectory, startup_lift_m=args.startup_lift_m)
+                                    trajectory=args.trajectory, startup_lift_m=args.startup_lift_m,
+                                    await_trajectory=args.await_trajectory)
     if task and config.interface.backend.backend != 'simulation':
         raise ValueError('Catalog tasks require the simulation backend')
     duration_source = 'duration_s' if args.duration_s is not None else None

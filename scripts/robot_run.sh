@@ -20,7 +20,8 @@ if [ $# -gt 2 ]; then
   lift=(--startup-lift-m "$4")
 fi
 [ "$mode" = sim ] || [ "$mode" = robot ] || { echo "mode must be sim or robot" >&2; exit 2; }
-[ -f "$trajectory" ] || { echo "no trajectory $trajectory" >&2; exit 2; }
+sense=; [ "$trajectory" = sense ] && sense=1      # plan from the camera during the run; PLAN_ARGS for the planner
+[ -n "$sense" ] || [ -f "$trajectory" ] || { echo "no trajectory $trajectory" >&2; exit 2; }
 if ps -eo comm=,args= | awk '$1 ~ /^python/ && /hexfellow_deploy.cli/' | grep -q .; then
   echo "Another hexfellow run is active; close it first (Q or Ctrl-C)." >&2; exit 1
 fi
@@ -31,7 +32,8 @@ binding=base_$stamp
 .venv/bin/python scripts/rebind_research.py "$binding" --source configs/hardware/wbik_robot \
   --reason "$mode run of $(basename "$trajectory") at $(git rev-parse --short HEAD)" | head -n 1
 deployment=configs/local/$binding/desktop.yaml
-duration=$(.venv/bin/python - "$trajectory" <<'EOF'
+duration=900
+[ -n "$sense" ] || duration=$(.venv/bin/python - "$trajectory" <<'EOF'
 import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
 hands = document.get('hands', {})
@@ -41,9 +43,15 @@ EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp
 mkdir -p runs
-cp "$trajectory" "runs/$name.yaml"; trajectory=runs/$name.yaml
+wait=()
+if [ -n "$sense" ]; then
+  name=${mode}_sensed_area_$stamp; trajectory=runs/$name/plan.yaml; wait=(--await-trajectory)
+  rm -f runs/preview.json
+else
+  cp "$trajectory" "runs/$name.yaml"; trajectory=runs/$name.yaml
 # The 2D panel (planned trajectory, then progress): start it if needed, show the plan, open it on the monitor.
-printf '{"trajectory": "%s", "lift": %s, "mode": "%s"}\n' "$PWD/$trajectory" "${lift[1]:-null}" "$mode" > runs/preview.json
+  printf '{"trajectory": "%s", "lift": %s, "mode": "%s"}\n' "$PWD/$trajectory" "${lift[1]:-null}" "$mode" > runs/preview.json
+fi
 if ! curl -s -m 2 localhost:8080/watched >/dev/null; then
   pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
   nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
@@ -53,7 +61,7 @@ echo "Trajectory view: http://localhost:8080"
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 localhost:8080/watched)" != yes ]; then
   (xdg-open http://localhost:8080 >/dev/null 2>&1 &)
 fi
-common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"}
+common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"} ${wait[@]+"${wait[@]}"}
         --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
@@ -62,10 +70,20 @@ if [ "$mode" = robot ]; then
   busy=$(ps -eo pcpu=,user=,args= --sort=-pcpu | awk '$1 > 30 && !/awk|ps -eo|run_panel/' | head -n 5 | cut -c1-110)
   [ -z "$busy" ] || printf 'WARNING: other programs are using the CPU; late commands can fault the robot. Stop them first:\n%s\n' "$busy"
   [ ${#lift[@]} -eq 0 ] || echo "The lift first moves to ${lift[1]} m with the arms hanging: keep the hands clear of the table."
+  [ -z "$sense" ] || echo "This GO connects and moves only the lift. The table is then sensed, and a second GO moves arms and base."
   read -r -p "Type GO to start: " answer
   [ "$answer" = GO ] || { echo "Not started."; exit 1; }
   common+=(--execute --confirm-onsite-ready)
 fi
 echo "Run folder: runs/$name   log: runs/$name.log"
-.venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" 2>&1 | tee "runs/$name.log"
+if [ -n "$sense" ]; then
+  # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
+  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" -- ${PLAN_ARGS:-} &
+  helper=$!
+  .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" > "runs/$name.log" 2>&1 || true
+  kill "$helper" 2>/dev/null || true
+  grep -E '"fault"|"status"' "runs/$name.log" | tail -n 1 | cut -c1-300
+else
+  .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" 2>&1 | tee "runs/$name.log"
+fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"
