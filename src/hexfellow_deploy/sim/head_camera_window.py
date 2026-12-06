@@ -57,14 +57,16 @@ class HeadCameraWindow:
     """Starts the camera window process and streams joint state to it.
 
     ``scale`` is the window size as a multiple of the 640x360 policy image;
-    ``visible=False`` hides it (headless runs).
+    ``visible=False`` hides it (headless runs). The window floats above other
+    windows without taking keyboard focus, at the top-right corner of the
+    screen, or with its top-left corner at ``position`` (x, y in screen points).
     With ``sense=True`` the camera renders at ``render_scale`` x 640x360 with the
     given ``exposure``, and ``on_result(message)`` is called from a reader thread
     for every frame the process answers."""
 
     def __init__(self, scene, table=None, scale=2.0, detect=True, *, sense=False, render_scale=1.,
                  exposure=1., visible=True, on_result=None, base_body=None, detect_objects=False,
-                 depth_noise=0.):
+                 depth_noise=0., position=None):
         k = np.asarray(scene.camera_k, dtype=float)
         if sense and not table:
             raise ValueError('table sensing needs the table description (marker layout)')
@@ -73,7 +75,8 @@ class HeadCameraWindow:
                       table=str(table) if table and (detect or sense) else None, scale=float(scale),
                       mode='sense' if sense else 'view', render_scale=float(render_scale),
                       exposure=float(exposure), visible=bool(visible), base_body=base_body,
-                      detect_objects=bool(detect_objects), depth_noise=float(depth_noise))
+                      detect_objects=bool(detect_objects), depth_noise=float(depth_noise),
+                      position=None if position is None else [int(v) for v in position])
         python = Path(sys.prefix) / 'bin' / 'python'   # plain interpreter, never mjpython
         python = str(python) if python.exists() else sys.executable
         src = str(Path(__file__).resolve().parents[2])
@@ -356,6 +359,7 @@ def _sensing_loop(config, window, requests, overlay, stop):
                 objects = object_detection.detect_objects(depth, renderer.k, R, t, table_base, boxes)
             if sense:
                 print(json.dumps(dict(seq=seq, markers=markers, objects=objects, image_wh=[renderer.width, renderer.height],
+                                      k=renderer.k.tolist(), camera_in_base=dict(R=R.tolist(), t=t.tolist()),
                                       process_ms=1000 * (time.perf_counter() - began))), flush=True)
             # Overlay geometry in the world, through the camera pose of this frame.
             camera = renderer.data.camera('policy_rgb')
@@ -379,20 +383,38 @@ def _sensing_loop(config, window, requests, overlay, stop):
                 segments += [(corners[a], corners[b], MAGENTA, .002) for a, b in BOX_EDGES]
             times = [s for s in times if time.perf_counter() - s < 2.] + [time.perf_counter()]
             res = f'{renderer.width}x{renderer.height}'
-            lines = [('Sensing', f'{res}, {len(times) / 2:.1f} Hz, {1000 * (time.perf_counter() - began):.0f} ms per frame'),
-                     ('Markers', f'{sorted(d["id"] for d in detections) or "none"} of {expected}')]
-            lines += [(f'  id {m["id"]}', f'{m["distance_m"]:.2f} m, reprojection {m["reprojection_px"]:.2f} px')
+            # (label, value, detail): detail lines are shown only in a large window.
+            lines = [('Sensing', f'{res}, {len(times) / 2:.1f} Hz, {1000 * (time.perf_counter() - began):.0f} ms', False),
+                     ('Markers', f'{sorted(d["id"] for d in detections) or "none"} of {expected}', False)]
+            lines += [(f'  id {m["id"]}', f'{m["distance_m"]:.2f} m, reprojection {m["reprojection_px"]:.2f} px', True)
                       for m in sorted(markers, key=lambda m: m['id'])]
             if sense and config.get('detect_objects'):
                 lines.append(('Objects', 'waiting for a table estimate' if objects is None else
-                              f'{len(objects)} on the table (depth)'))
+                              f'{len(objects)} on the table (depth)', False))
                 for obj in objects or []:
                     l, w, h = obj['size_m']
-                    lines.append(('', f'{100 * l:.1f} x {100 * w:.1f} x {100 * h:.1f} cm'))
+                    lines.append(('', f'{100 * l:.1f} x {100 * w:.1f} x {100 * h:.1f} cm', True))
             overlay.set(segments, lines)
     except Exception as error:            # keep the preview alive; say why sensing stopped
-        overlay.set([], [('Sensing', f'stopped: {error}')])
+        overlay.set([], [('Sensing', f'stopped: {error}', False)])
         print(f'head camera sensing stopped: {error!r}', file=sys.stderr, flush=True)
+
+
+def _place(window, position=None, margin=12):
+    """Top-left corner at ``position`` (screen points), or the top-right corner of
+    the primary monitor's work area (inside the menu bar and dock), so the window
+    sits off to the side of the main viewer, which MuJoCo centres on the screen."""
+    import glfw
+    if position is not None:
+        glfw.set_window_pos(window, int(position[0]), int(position[1]))
+        return
+    monitor = glfw.get_primary_monitor()
+    if not monitor:
+        return
+    x, y, width, _ = glfw.get_monitor_workarea(monitor)
+    window_width, _ = glfw.get_window_size(window)
+    left, top, right, _ = glfw.get_window_frame_size(window)
+    glfw.set_window_pos(window, x + width - window_width - right - margin, y + top + margin)
 
 
 def _font_scale(window):
@@ -417,14 +439,20 @@ def _child(config):
     k = np.asarray(config['k'], dtype=float)
     if not glfw.init():
         raise RuntimeError('GLFW could not initialize a window for the head camera')
-    glfw.window_hint(glfw.VISIBLE, glfw.TRUE if config.get('visible', True) else glfw.FALSE)
+    glfw.window_hint(glfw.VISIBLE, glfw.FALSE)          # shown once it is in place
     glfw.window_hint(glfw.SAMPLES, int(config.get('msaa', 4)))
+    glfw.window_hint(glfw.FLOATING, glfw.TRUE)           # stays above the main viewer
+    glfw.window_hint(glfw.FOCUSED, glfw.FALSE)           # the viewer keeps the keyboard
+    glfw.window_hint(glfw.FOCUS_ON_SHOW, glfw.FALSE)
     title = WINDOW_TITLE + (' - table sensing' if sense else '')
     scale = config['scale']
     window = glfw.create_window(int(width * scale), int(height * scale), title, None, None)
     if not window:
         glfw.terminate()
         raise RuntimeError('GLFW could not create the head camera window')
+    _place(window, config.get('position'))
+    if config.get('visible', True):
+        glfw.show_window(window)
     requests = _Requests(config['nq'])
     overlay = _Overlay()
     stop = threading.Event()
@@ -483,8 +511,10 @@ def _child(config):
             mujoco.mjr_rectangle(mujoco.MjrRect(0, 0, fb_width, fb_height), 0., 0., 0., 1.)
             mujoco.mjr_render(viewport, scene, context)
             frames = [f for f in frames if time.perf_counter() - f < 1.] + [time.perf_counter()]
-            left = '\n'.join(['Preview'] + [a for a, _ in lines])
-            right = '\n'.join([f'{w}x{h} px, {len(frames)} fps'] + [b for _, b in lines])
+            detailed = glfw.get_window_size(window)[1] >= 450     # room for per-marker/object lines
+            shown_lines = [(a, b) for a, b, detail in lines if detailed or not detail]
+            left = '\n'.join(['Preview'] + [a for a, _ in shown_lines])
+            right = '\n'.join([f'{w}x{h} px, {len(frames)} fps'] + [b for _, b in shown_lines])
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_TOPLEFT, viewport,
                                title_text, '', context)
             mujoco.mjr_overlay(mujoco.mjtFont.mjFONT_NORMAL, mujoco.mjtGridPos.mjGRID_BOTTOMLEFT, viewport,

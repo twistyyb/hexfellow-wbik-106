@@ -187,13 +187,22 @@ runs use `python`.
 # 4. Sense the table, then detect the objects on it
 .venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 4 --sense-table --detect-objects
 .venv/bin/python   scripts/mac_interactive_ik.py --whole-body --table --cubes 4 --sense-table --detect-objects --headless 0
+
+# 5. Sense, then wipe while detecting cubes: back off and sense, then the planned lap around the sensed table.
+#    The elbow-down lap has the stiff, damped base and holds the right elbow down; --wipe uses the lap's default options.
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 3 --sense-table --detect-objects --trajectory configs/trajectories/wipe_lap_elbow_down.yaml --speed 3
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cubes 3 --sense-table --detect-objects --wipe --speed 3
+
+# 6. ...and pick up a cube that is in the wiping path with the left hand, while the right hand keeps wiping
+.venv/bin/mjpython scripts/mac_interactive_ik.py --whole-body --table --cube -0.12 -0.2 --sense-table --detect-objects --pick-obstacles --trajectory configs/trajectories/wipe_lap_elbow_down.yaml --speed 3
 ```
 
 | Flag | Needs | What it does |
 |---|---|---|
 | `--head-camera` | viewer | Second window with the head camera (`policy_rgb`, calibrated ZED intrinsics, 640x360). With `--table`, ArUco markers are outlined. |
 | `--head-camera-fps HZ` | | Camera window frame rate (default 30); also used by `--sense-table` |
-| `--head-camera-scale X` | | Initial window size as a multiple of 640x360 (default 2) |
+| `--head-camera-scale X` | | Window size as a multiple of 640x360 (default 0.75: 480x270); also used by `--sense-table` |
+| `--head-camera-pos X Y` | | Window's top-left corner in screen points (default: top-right corner of the screen) |
 | `--sense-table` | `--whole-body --table` | The robot backs away from the table and estimates its pose, size and height from the corner markers. With `--wipe` or `--trajectory` it then plans around the sensed table (see `docs/BASE_REFERENCE.md`). Not combinable with `--head-camera` (it opens its own camera window). |
 | `--sense-backoff M` | `--sense-table` | How far the robot backs away to see all four corners (default 0.7 m) |
 | `--sense-rate HZ` | `--sense-table` | Sensing frames per second (default 5) |
@@ -201,14 +210,17 @@ runs use `python`.
 | `--cube X Y` | `--table` | One cube at X, Y m in the table frame (origin at the tabletop centre, x away from the robot, y left); repeatable, combinable with `--cubes` |
 | `--cube-seed S` | `--cubes` | Random layout seed (default 0); same seed, same layout |
 | `--detect-objects` | `--sense-table` | Detect objects on the table from head-camera depth |
+| `--pick-obstacles` | `--sense-table --detect-objects`, a wipe | Pick up an object in the wiping path with the left hand before the pad reaches it, then hold it (see below) |
 | `--depth-noise C` | `--detect-objects` | Stereo-like depth noise, sigma = C x range^2 (C = 0.005 is about 1 cm at 1.5 m) |
 
-**What you see.** The camera window renders the head camera at 30 fps, anti-aliased, with
-MuJoCo's overlay font. Sensing runs separately on the exact calibrated image (no anti-aliasing,
+**What you see.** The camera window is a small 480x270 window in the top-right corner of the
+screen, beside MuJoCo's centred viewer; it floats above other windows and leaves the keyboard to
+the viewer. It renders the head camera at 30 fps, anti-aliased, with MuJoCo's overlay font. Sensing runs separately on the exact calibrated image (no anti-aliasing,
 1920x1080 for `--sense-table`), so it does not slow the picture down; its results are drawn as
 3D overlays: green marker outlines with red/green/blue axes, magenta boxes around detected
-objects. The bottom-left panel shows the preview and sensing rates, the markers seen with
-their distances, and the objects with their sizes. In the main viewer, the sensed table is
+objects. The bottom-left panel shows the preview and sensing rates, the markers seen and the
+number of objects; enlarge the window (450 pt tall or more) to also see each marker's distance
+and each object's size. In the main viewer, the sensed table is
 drawn in orange over the real one and the detected objects in magenta, with the current
 estimate and its error on screen.
 
@@ -238,6 +250,10 @@ estimate and its error on screen.
   1 cm on the table plane and split into connected blobs. Each blob is one object: height from the
   95th percentile of point heights, footprint (centre, size, yaw) from the top-face points.
   Detections are fused across frames in the odometry frame; an object is reported after 3 frames.
+  Tracks follow pushed objects (a detection up to 12 cm from a track that was not matched moves it);
+  a track is dropped after 5 s in the camera's view with nothing detected there, and kept while out of
+  view. The main viewer draws tracks not seen in the last second dimmer: that is the object's last known
+  place.
 * *Cubes* (`src/hexfellow_deploy/wiping/obstacles.py`): the existing 5 cm, 0.15 kg free cube
   (`src/hexfellow_deploy/sim/assets/objects/cube/cube.xml`, the one `configs/scenes/cube_on_table.yaml`
   uses), added once per cube. Cubes can be pushed or picked up; a wiping hand will push them.
@@ -261,10 +277,37 @@ estimate and its error on screen.
 removed with it; a cube hidden from the camera is kept only if it was seen earlier. The depth
 noise model is per pixel; real stereo error is patchier, so expect worse on hardware.
 
-**Sense, then wipe.** `--sense-table --wipe` plans the keep-out, the wiping lap and the recommended
-base trajectory from `sensed_table.yaml` once sensing is done; headless, use
-`scripts/run_trajectory.py --wipe zigzag --table --sense-table`. Details and results are in
-`docs/BASE_REFERENCE.md`.
+**Sense, then wipe.** `--sense-table --wipe` (or `--trajectory FILE`) plans the keep-out, the wiping
+lap and the recommended base trajectory from `sensed_table.yaml` once sensing is done, and plays it
+with the trajectory's options. Use `--trajectory configs/trajectories/wipe_lap_elbow_down.yaml`: it has
+the stiff, damped base and holds the right elbow 50-55 degrees from straight down (after sensing; in sim).
+`wipe_lap.yaml` has the same base settings but no arm rest pose, so the elbow swings up to horizontal
+on every stroke, and plain `--wipe` also keeps the lap's default 3 s strokes and no base damping
+(`docs/TRAJECTORIES.md`). With `--detect-objects`, sensing keeps running during the lap so cubes are
+tracked while wiping; the table estimate is frozen at the one the plan used. Headless, use
+`scripts/run_trajectory.py --wipe zigzag --table --sense-table` (no cube detection there). Details and
+results are in `docs/BASE_REFERENCE.md`.
+
+**Picking up an object in the path** (`--pick-obstacles`, `src/hexfellow_deploy/wiping/pickup.py`). Every
+0.5 s, each well-tracked object is checked against the planned right-pad path (90 s ahead): if the pad
+would pass within 9 cm of it, it is in the way. The lap always moves toward the robot's left, so the object
+is on the left hand's side. The pickup is timed with the lap's planned base trajectory so that the hand
+reaches the object when it is about straight ahead of the base: the base sits at the table keep-out,
+turned toward the travel direction, which swings the left shoulder back, so straight ahead is the
+shortest reach, and the right pad is still ~30 cm away. If there is not enough time, the lap pauses until
+the object is lifted. The left hand then: moves above the object with the gripper open (jaws across the
+object's faces, tool tilted 40 degrees away from the robot for reach, like the wiping pad), descends to
+3.2 cm above the sensed table, closes, checks the gripper's measured state, lifts 12 cm, checks with the
+camera that the object is no longer on the table, and stows it 25 cm above the table on its left, held
+relative to the base. A miss (gripper fully closed, or the object still on the table) opens, backs off,
+returns the hand and leaves that object alone. Only the robot's own data is used: tracked objects, the
+sensed table, the planned trajectory and base reference, the controller's base estimate and the gripper
+state. In sim (one long side, `wipe_lap_elbow_down.yaml`): the cube is lifted 20 s before the pad
+arrives, held to the end, the pad wipes where it stood, a cube outside the band is left alone, no IK
+faults, right hand within 2.3 mm. Not done yet: putting the object back (after the pad passes, the spot
+is to the right of the right hand, so the left arm would have to cross it), more than one object per run
+(the first is held for the rest of the run), corners, and self-collision (still off in the IK).
+`--wipe` (3 s strokes, no base damping) is untested with picking; use the elbow-down lap.
 
 ## 1. Robot model (URDF)
 

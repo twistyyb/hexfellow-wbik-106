@@ -21,8 +21,9 @@ Algorithm, per camera frame (classical, no learning, no colour):
      the 2.5-97.5th percentile extent along the rectangle's axes gives the
      centre, length and width, so stray points don't inflate it.
 Across frames, ``ObjectTracker`` fuses detections in the odometry frame by
-nearest-neighbour association and averaging; tracks seen in several frames are
-reported.
+nearest-neighbour association and a running average that follows pushed
+objects; tracks seen in several frames are reported, and tracks not seen for a
+few seconds are dropped.
 
 Limits: the camera sees tops and front faces only, so an object hidden behind
 another, or behind the robot's hand, is missed for that frame; objects touching
@@ -202,45 +203,105 @@ def to_odometry(obj, odom_xyyaw):
 
 
 class ObjectTracker:
-    """Fuses per-frame detections in the odometry frame."""
+    """Fuses per-frame detections in the odometry frame.
 
-    def __init__(self, gate_m=.05, min_frames=3):
-        self.gate_m, self.min_frames = gate_m, min_frames
-        self.tracks = []        # dicts: sum_centre, sum_size, yaw_vector, frames
+    Nearest-neighbour association within ``gate_m``; a detection left over is then
+    matched to a track left over within ``relocate_m`` and moves it there (an
+    object pushed further than the gate between frames, rather than a second
+    object). Each track keeps a running
+    average that weights recent sightings at least ``min_weight``, so a track
+    follows an object that is pushed. Tracks are reported once seen in
+    ``min_frames`` frames. A track only ages while its position is in the camera's
+    view and nothing is detected there; after ``max_age_s`` of that it is dropped
+    (the object was taken away, or pushed faster than the gate). Out of view, a
+    track is kept; hidden briefly, e.g. behind the arm, it is kept too."""
 
-    def add(self, objects, odom_xyyaw):
-        used = set()
+    def __init__(self, gate_m=.05, min_frames=3, min_weight=.2, max_age_s=5., relocate_m=.12):
+        self.gate_m, self.min_frames, self.min_weight, self.max_age_s = gate_m, min_frames, min_weight, max_age_s
+        self.relocate_m = relocate_m
+        self.tracks = []        # dicts: centre, size, yaw_vector, frames, last_s
+        self.time_s = 0.
+
+    def add(self, objects, odom_xyyaw, time_s=None, in_view=None):
+        """in_view(centre_odometry) -> bool: whether the camera could see that point
+        in this frame; None means always."""
+        self.time_s = self.time_s + 1. if time_s is None else float(time_s)
+        detections = []
         for obj in objects:
             centre, yaw = to_odometry(obj, odom_xyyaw)
-            best, best_d = None, self.gate_m
-            for i, track in enumerate(self.tracks):
-                if i in used:
-                    continue
-                d = np.linalg.norm(track['sum_centre'][:2] / track['frames'] - centre[:2])
-                if d < best_d:
-                    best, best_d = i, d
-            if best is None:
-                self.tracks.append(dict(sum_centre=np.zeros(3), sum_size=np.zeros(3), yaw_vector=np.zeros(2), frames=0))
-                best = len(self.tracks) - 1
-            track = self.tracks[best]
-            used.add(best)
-            track['sum_centre'] += centre
-            track['sum_size'] += obj['size_m']
             # Footprint yaw is only defined modulo 90 deg for a square: average on 4x the angle.
-            track['yaw_vector'] += [math.cos(4 * yaw), math.sin(4 * yaw)]
+            detections.append((centre, np.asarray(obj['size_m'], dtype=float),
+                               np.array([math.cos(4 * yaw), math.sin(4 * yaw)])))
+        used, leftover = set(), []
+        for detection in detections:              # pass 1: same object, small motion
+            best = self._nearest(detection[0], used, self.gate_m)
+            if best is None:
+                leftover.append(detection)
+                continue
+            used.add(best)
+            self._update(self.tracks[best], *detection)
+        for centre, size, yaw_vector in leftover:  # pass 2: pushed object, or a new one
+            best = self._nearest(centre, used, self.relocate_m)
+            if best is None:
+                self.tracks.append(dict(centre=centre, size=size, yaw_vector=yaw_vector, frames=1, last_s=self.time_s))
+                used.add(len(self.tracks) - 1)
+                continue
+            used.add(best)
+            track = self.tracks[best]
+            track.update(centre=centre, size=size, yaw_vector=yaw_vector, last_s=self.time_s)
             track['frames'] += 1
+        for i, track in enumerate(self.tracks):
+            if i not in used and in_view is not None and not in_view(track['centre']):
+                track['last_s'] = self.time_s          # no evidence against it this frame
+        self.tracks = [t for t in self.tracks if self.time_s - t['last_s'] <= self.max_age_s]
+
+    def _nearest(self, centre, used, gate):
+        best, best_d = None, gate
+        for i, track in enumerate(self.tracks):
+            if i in used:
+                continue
+            d = np.linalg.norm(track['centre'][:2] - centre[:2])
+            if d < best_d:
+                best, best_d = i, d
+        return best
+
+    def _update(self, track, centre, size, yaw_vector):
+        track['frames'] += 1
+        a = max(1. / track['frames'], self.min_weight)
+        track['centre'] = (1 - a) * track['centre'] + a * centre
+        track['size'] = (1 - a) * track['size'] + a * size
+        track['yaw_vector'] = (1 - a) * track['yaw_vector'] + a * yaw_vector
+        track['last_s'] = self.time_s
 
     def objects(self):
         out = []
         for track in self.tracks:
             if track['frames'] < self.min_frames:
                 continue
-            n = track['frames']
-            centre, size = track['sum_centre'] / n, track['sum_size'] / n
+            centre, size = track['centre'], track['size']
             yaw = math.atan2(track['yaw_vector'][1], track['yaw_vector'][0]) / 4
-            out.append(dict(centre_odometry=centre.tolist(), size_m=size.tolist(), yaw_odometry=yaw, frames=n,
+            out.append(dict(centre_odometry=centre.tolist(), size_m=size.tolist(), yaw_odometry=yaw,
+                            frames=track['frames'], age_s=self.time_s - track['last_s'],
                             corners_odometry=box_corners(centre, size, yaw).tolist()))
         return out
+
+
+def in_camera_view(R_base_cam, t_base_cam, k, image_wh, odom_xyyaw, margin=.03):
+    """Function: is a point in the odometry frame inside this frame's image?"""
+    x, y, yaw = odom_xyyaw
+    c, s = math.cos(yaw), math.sin(yaw)
+    R, t, k = np.asarray(R_base_cam), np.asarray(t_base_cam), np.asarray(k)
+    width, height = image_wh
+
+    def visible(point):
+        dx, dy = point[0] - x, point[1] - y
+        p_cam = R.T @ (np.array([c * dx + s * dy, -s * dx + c * dy, point[2]]) - t)
+        if p_cam[2] < .1:
+            return False
+        u = k[0, 0] * p_cam[0] / p_cam[2] + k[0, 2]
+        v = k[1, 1] * p_cam[1] / p_cam[2] + k[1, 2]
+        return margin * width <= u <= (1 - margin) * width and margin * height <= v <= (1 - margin) * height
+    return visible
 
 
 def compare_to_truth(objects, truth_centres, size_m=None):
