@@ -57,3 +57,28 @@ Beyond v = 0.34 m the area cannot be reached from this side; the planner should 
 To build: area input (command line first, drag on the panel later), approach with sideways and turning motion (`scripts/jog.sh` already turns about the base centre), strokes rotated into the table's heading, runtime keep-out, coverage drawing.
 
 Measure before relying on it: eraser size and offset from the grasp point, which board corners the markers sit on, marker size, camera calibration.
+
+## Rows at different depths, with the chassis under the tabletop
+Sim model geometry facing the table (2026-12-05): chassis (below 0.26 m) reaches 0.309 m ahead of the base centre, half width 0.23 m; the lift column (0.24-0.82 m, so at tabletop height) reaches only 0.168 m. So the chassis can go under the top by up to 0.14 m before the column meets the edge; keeping 3 cm gives **0.11 m under**.
+
+With gap g (table edge minus chassis front; negative = under) the grasp point covers v = 0.157 - g to 0.357 - g in from the edge:
+
+| Row | g | v covered (grasp point) | direction |
+|---|---|---|---|
+| far | -0.11 (under) | 0.27-0.47 m | right |
+| middle | +0.02 | 0.14-0.34 m | left |
+| near | +0.16 | 0.00-0.20 m | right |
+
+Rows overlap 6-7 cm; the 11.5 cm pad adds about 5 cm at each end if it presses evenly. The base steps out 0.13-0.14 m between rows, perpendicular to the edge.
+
+Approach order: stay at least 0.30 m back for the carry; drive and turn to face the edge while still at g >= 0.10 (turning swings the 0.40 m corners); then go straight in. Never turn while under the table.
+
+Legs limit the under-table row: the chassis (half width 0.23 m) has to pass inside them. With the sim table's 5 cm legs inset 5 cm and 3 cm clearance, the base centre stays about 0.33 m from each end of the table, so the right hand (0.245 m right of centre) can't wipe about the left 0.55 m of the far row.
+
+Must be measured on the real table before going under: tabletop underside height, any apron, drawer or crossbar between 0.05 and 0.82 m, and leg positions.
+
+To build:
+1. An explicit base path in the trajectory file (the sideways-only reference holds just one forward distance).
+2. A multi-row generator: area, rows, directions, steps between rows.
+3. The under-table keep-out (`UnderTableKeepOut`) in the runtime; it is only in the sim today.
+4. Table pose input and drawing the table, legs and rows on the panel.
