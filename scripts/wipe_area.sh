@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wipe a rectangle on the table in three rows of circles: far (chassis under the top), middle, near.
 #
-#   scripts/wipe_area.sh sim|robot [--table-height 0.75 | --lift 0.365] [--press 0] [options]
+#   scripts/wipe_area.sh sim|robot [--table-height 0.739 | --lift 0.365] [--press 0] [options]
 #
 # Place the robot square to the table, front --gap back from the edge (default 0.30, the minimum), with its
 # centre line on the whiteboard's close-left corner (or --corner-right m left of it).
@@ -30,7 +30,7 @@ done
 if [ -n "$sense" ]; then
   # The run moves the lift, then senses the table at the measured height and plans from it.
   if [ -z "$lift" ]; then
-    lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table "${table:-0.75}" --press "$press")
+    lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table "${table:-0.739}" --press "$press")
   fi
   PLAN_ARGS="${plan[*]-}" exec scripts/robot_run.sh "$mode" sense --lift "$lift"
 fi
@@ -39,7 +39,7 @@ if [ -n "$file_table" ]; then
   [ -n "$lift" ] || [ -n "$table" ] || lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-sensed "$file_table" --press "$press")
 fi
 if [ -z "$lift" ]; then
-  lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table "${table:-0.75}" --press "$press")
+  lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table "${table:-0.739}" --press "$press")
 fi
 file=$(mktemp --suffix=.yaml 2>/dev/null || mktemp -t area).yaml
 .venv/bin/python scripts/make_wipe_area.py ${plan[@]+"${plan[@]}"} --output "$file"

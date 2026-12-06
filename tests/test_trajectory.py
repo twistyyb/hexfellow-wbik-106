@@ -253,8 +253,8 @@ def test_wipe_side_circles_and_lift_from_the_contact_calibration():
     spec = importlib.util.spec_from_file_location("make_wipe_side", WORKSPACE / "scripts/make_wipe_side.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.lift_for_table(0.75) == (0.365, 0.089)
-    assert module.lift_for_table(0.76, press_m=0.005)[0] == 0.37
+    assert module.lift_for_table(0.739) == (0.365, 0.1)
+    assert module.lift_for_table(0.749, press_m=0.005)[0] == 0.37
     with pytest.raises(ValueError):
         module.lift_for_table(0.9)
     document = module.build(0.2, 0.36, pattern="circles", radius_m=0.06)
@@ -307,7 +307,7 @@ def test_wipe_area_plans_from_a_turned_table_description(tmp_path):
         assert abs(base[2] - 0.14) < 1e-3
         assert abs((corner - base[:2]) @ inward - 0.309 - document["plan"]["chassis_gaps"][index]) < 2e-3
     assert module.coverage(document) > 0.9
-    assert len(view["tags"]) == 4 and abs(height - 0.76) < 1e-9
+    assert len(view["tags"]) == 4 and abs(height - 0.739) < 1e-9
 
 
 def test_wipe_area_yaw_correction_turns_the_table_about_the_area_corner():

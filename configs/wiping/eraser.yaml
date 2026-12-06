@@ -9,5 +9,5 @@ pad_offset_from_grasp_xy_m: [0.0, 0.0]   # pad centre from the grasp point; unkn
 # the arm about 13 mm at this setting.
 contact:
   lift_m: 0.365
-  table_height_m: 0.75
+  table_height_m: 0.739     # re-measured 2026-12-05 (was estimated 0.75 when the lift was calibrated)
   sensed_table_height_m: null   # the head camera's reading of this same table, once recorded
