@@ -34,7 +34,7 @@ if [ -n "$sense" ]; then
 fi
 if [ -n "$file_table" ]; then
   plan+=(--table-file "$file_table")
-  [ -n "$table" ] || table=$(.venv/bin/python -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["table"]["surface_height_m"])' "$file_table")
+  [ -n "$lift" ] || [ -n "$table" ] || lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-sensed "$file_table" --press "$press")
 fi
 if [ -z "$lift" ]; then
   lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table "${table:-0.75}" --press "$press")

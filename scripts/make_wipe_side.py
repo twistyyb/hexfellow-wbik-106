@@ -28,6 +28,19 @@ def lift_for_table(table_height_m, press_m=0.):
     return round(lift, 4), round(lift + GRASP_Z_AT_LIFT_0_M - table_height_m, 4)
 
 
+def lift_for_sensed(height_m):
+    """Lift for a camera-sensed height: relative to the camera's own reading of the calibration table, once
+    recorded (contact.sensed_table_height_m); until then the calibrated lift, since it is the same table."""
+    contact = yaml.safe_load(ERASER.read_text())['contact']
+    reference = contact.get('sensed_table_height_m')
+    if reference is None:
+        return contact['lift_m'], f'no camera reference recorded yet: keeping the calibrated lift {contact["lift_m"]} m'
+    lift = contact['lift_m'] + height_m - reference
+    if not .002 <= lift <= .42 or abs(height_m - reference) > .03:
+        raise ValueError(f'sensed height {height_m:.3f} m differs from the reference {reference:.3f} m by too much')
+    return round(lift, 4), f'camera reads {1000 * (height_m - reference):+.0f} mm from the reference: lift {lift:.3f} m'
+
+
 def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M, pitch_deg=PITCH_DOWN_DEG, pattern='zigzag',
           radius_m=CIRCLE_RADIUS_M, circle_s=CIRCLE_S):
     if not 0 <= forward_m <= 1.5:
@@ -88,12 +101,19 @@ def main():
     parser.add_argument('--radius', type=float, default=CIRCLE_RADIUS_M)
     parser.add_argument('--circle-time', type=float, default=CIRCLE_S)
     parser.add_argument('--lift-for-table', type=float, metavar='HEIGHT', help='print the lift for this table height')
+    parser.add_argument('--lift-for-sensed', metavar='TABLE_YAML', help='print the lift for a sensed table description')
     parser.add_argument('--press', type=float, default=0., help='with --lift-for-table, lower the hand this much more')
     parser.add_argument('--right', type=float, default=.36)
     parser.add_argument('--creep', type=float, default=CREEP_PER_STROKE_M)
     parser.add_argument('--pitch', type=float, default=PITCH_DOWN_DEG)
     parser.add_argument('--output')
     args = parser.parse_args()
+    if args.lift_for_sensed is not None:
+        height = yaml.safe_load(Path(args.lift_for_sensed).read_text())['table']['surface_height_m']
+        lift, note = lift_for_sensed(height)
+        print(round(lift - args.press, 4))
+        print(f'sensed table height {height:.3f} m; {note}', file=sys.stderr)
+        return
     if args.lift_for_table is not None:
         lift, above = lift_for_table(args.lift_for_table, args.press)
         print(lift)

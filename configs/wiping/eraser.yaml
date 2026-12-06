@@ -10,3 +10,4 @@ pad_offset_from_grasp_xy_m: [0.0, 0.0]   # pad centre from the grasp point; unkn
 contact:
   lift_m: 0.365
   table_height_m: 0.75
+  sensed_table_height_m: null   # the head camera's reading of this same table, once recorded
