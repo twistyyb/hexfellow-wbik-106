@@ -86,8 +86,9 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
         raise ValueError(f'The table is turned {math.degrees(yaw_rad):.0f} deg: square the robot to it within '
                          f'{MAX_TABLE_YAW_DEG:.0f} deg')
     if not gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) >= .30 - 1e-9:
-        raise ValueError(f'The base front must start at least 0.30 m from the table (now {gap_m:.2f} m): the arms '
-                         'swing up from hanging during the carry')
+        nearest = gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad))
+        raise ValueError(f'The base front must start at least 0.30 m from the table at its nearer front corner (now '
+                         f'{nearest:.3f} m): the arms swing up from hanging during the carry. Move back, or give --gap')
     if not .02 <= radius_m <= .10:
         raise ValueError('--radius must be 0.02 to 0.10 m')
     reach = radius_m + pad_depth / 2
