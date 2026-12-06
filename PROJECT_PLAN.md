@@ -205,9 +205,9 @@ The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`
 Runs alongside phase 4.
 - [ ] Turn self-collision on for two-arm work
 - [x] Detect the cube on the sim table from the head camera (`wiping/object_detection.py`, `--detect-objects`)
-- [ ] Check whether the wipe path crosses it, and when the hand will reach it
-- [ ] Pick it up with the left hand before the path arrives, while the right hand keeps wiping
-- [ ] Hold it clear of the right arm while the area underneath is wiped, then put it back
+- [x] Check whether the wipe path crosses it, and when the hand will reach it (`wiping/pickup.py`, `--pick-obstacles`)
+- [x] Pick it up with the left hand before the path arrives, while the right hand keeps wiping (sim, one long side)
+- [ ] Hold it clear of the right arm while the area underneath is wiped, then put it back (holding and wiping underneath work in sim; putting back is open: the spot ends up to the right of the right hand)
 - [ ] Repeat with an empty can
 
 ### 6. Hardware: full lap and object
