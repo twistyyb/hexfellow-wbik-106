@@ -197,6 +197,7 @@ The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`
 - [ ] Get the head camera running on the robot computer: the ZED SDK needs an NVIDIA GPU, and the team desktop only has a stub
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
+- [x] Confirm 003L is the left gripper: torque-on startup moved the left hand; its contact angle reset to -2.99 deg (2026-12-05)
 - [ ] Get the UMI gripper 3D files (requested 2026-12-05), mass, `umi_mount.json` and handoff doc from the owners; ask whether grip mode may hold longer than 120 s
 - [x] Model the UMI gripper for the IK: `x7-umi-whole-body-sim-v1`, per-arm TCP, fingers closed, mass estimated (2026-12-05)
 - [ ] Switch `configs/hardware/wbik_robot/` to the UMI profile and re-sign the binding (`scripts/rebind_research.py`)
@@ -214,12 +215,12 @@ Runs alongside phase 4.
 - [x] Detect the cube on the sim table from the head camera (`wiping/object_detection.py`, `--detect-objects`)
 - [x] Check whether the wipe path crosses it, and when the hand will reach it (`wiping/pickup.py`, `--pick-obstacles`)
 - [x] Pick it up with the left hand before the path arrives, while the right hand keeps wiping (sim, one long side)
-- [ ] Hold it clear of the right arm while the area underneath is wiped, then put it back (holding and wiping underneath work in sim; putting back is open: the spot ends up to the right of the right hand)
-- [ ] Repeat with an empty can
+- [x] Hold it clear of the right arm while the area underneath is wiped, then put it back: `pickup.py` backs the base up to the spot and places it (sim viewer, no fault). Robot version (Liam): `scripts/make_pick_wipe.py` precomputes both hands' segments around one wiped side, `scripts/umi_pick.py` fires the UMI gripper on the trajectory clock; sim 5.5 mm left peak, 79 s hold, arms at least 0.41 m apart
+- [ ] Repeat with an empty can. The demo object is now an empty 500 mL green bottle (21.5 cm, 6.5 cm wide), grasped by its 3 cm cap
 
 ### 6. Hardware: full lap and object
 - [ ] Full lap of the table, corners included
-- [ ] Detect the real object on the head camera
+- [ ] Detect the real object on the head camera: `scripts/detect_object_zed.py` (green HSV, no depth; sim 4 mm with a tape-measured table height, 15 mm with the sensed one); not yet run on the ZED
 - [ ] Pick, wipe underneath and replace on the robot, slow first
 - [ ] Trial runs: whole-body against both baselines
 
