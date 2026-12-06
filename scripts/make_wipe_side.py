@@ -29,7 +29,7 @@ def lift_for_table(table_height_m, press_m=0.):
 
 
 def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M, pitch_deg=PITCH_DOWN_DEG, pattern='zigzag',
-          radius_m=CIRCLE_RADIUS_M):
+          radius_m=CIRCLE_RADIUS_M, circle_s=CIRCLE_S):
     if not 0 <= forward_m <= 1.5:
         raise ValueError('--forward must be within [0, 1.5] m')
     if not .06 <= abs(right_m) <= 1.5:
@@ -60,10 +60,12 @@ def build(forward_m, right_m, creep_m=CREEP_PER_STROKE_M, pitch_deg=PITCH_DOWN_D
     if pattern == 'circles':
         if not .02 <= radius_m <= .10:
             raise ValueError('--radius must be 0.02 to 0.10 m')
+        if not 1.5 <= circle_s <= 10:
+            raise ValueError('--circle-time must be 1.5 to 10 s per circle')
         turns = max(1, math.ceil(abs(right_m) / creep_m - 1e-9))   # creep_m: sideways advance per circle
         strokes = [{'type': 'line', 'by': [-radius_m, 0.0, 0.0], 'duration': 2.0},
                    {'type': 'circle', 'radius': radius_m, 'normal': [0, 0, 1], 'toward': [1, 0, 0], 'turns': turns,
-                    'duration': turns * CIRCLE_S, 'ramp': 1.5, 'drift': [0.0, -right_m, 0.0]},
+                    'duration': turns * circle_s, 'ramp': 1.5, 'drift': [0.0, -right_m, 0.0]},
                    {'type': 'hold', 'duration': 2.0}]
     elif pattern != 'zigzag':
         raise ValueError('--pattern must be zigzag or circles')
@@ -84,6 +86,7 @@ def main():
     parser.add_argument('--forward', type=float)
     parser.add_argument('--pattern', default='zigzag', choices=['zigzag', 'circles'])
     parser.add_argument('--radius', type=float, default=CIRCLE_RADIUS_M)
+    parser.add_argument('--circle-time', type=float, default=CIRCLE_S)
     parser.add_argument('--lift-for-table', type=float, metavar='HEIGHT', help='print the lift for this table height')
     parser.add_argument('--press', type=float, default=0., help='with --lift-for-table, lower the hand this much more')
     parser.add_argument('--right', type=float, default=.36)
@@ -98,11 +101,13 @@ def main():
         return
     if args.forward is None or args.output is None:
         parser.error('--forward and --output are required')
-    document = build(args.forward, args.right, args.creep, args.pitch, args.pattern, args.radius)
+    document = build(args.forward, args.right, args.creep, args.pitch, args.pattern, args.radius, args.circle_time)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     print(f'wipe: drive {args.forward:.2f} m forward, then wipe {abs(args.right):.2f} m '
           f'{"right" if args.right > 0 else "left"} in {args.pattern}, {args.creep * 100:.1f} cm sideways per '
-          f'{"circle" if args.pattern == "circles" else "stroke"}')
+          f'{"circle" if args.pattern == "circles" else "stroke"}'
+          + (f', {args.circle_time:g} s per circle ({200 * math.pi * args.radius / args.circle_time:.0f} cm/s)'
+             if args.pattern == 'circles' else ''))
 
 
 if __name__ == '__main__':
