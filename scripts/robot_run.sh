@@ -78,7 +78,7 @@ fi
 echo "Run folder: runs/$name   log: runs/$name.log"
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
-  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" -- ${PLAN_ARGS:-} &
+  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} -- ${PLAN_ARGS:-} &
   helper=$!
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" > "runs/$name.log" 2>&1 || true
   kill "$helper" 2>/dev/null || true

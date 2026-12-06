@@ -25,6 +25,8 @@ def main():
     parser.add_argument('run', type=Path)
     parser.add_argument('mode', choices=['sim', 'robot'])
     parser.add_argument('--table', default='configs/scenes/whiteboard.yaml', help='tag layout to sense')
+    parser.add_argument('--camera-lift', type=float,
+                        help="sim only: sense with the real camera, at the real robot's current lift")
     parser.add_argument('--wait-s', type=float, default=150.)
     args, plan_args = parser.parse_known_args()
     plan_args = [a for a in plan_args if a != '--']
@@ -37,11 +39,13 @@ def main():
     abort = lambda reason: (print(reason, flush=True), (run / 'abort').write_text(reason))
     lift = json.loads((run / 'ready.json').read_text())['lift_m']
     print(f'\nLift in place at {lift:.3f} m. The robot is holding still.', flush=True)
-    if args.mode == 'sim':
+    if args.mode == 'sim' and args.camera_lift is None:
         table = ROOT / args.table      # no camera in simulation: the nominal description
     else:
         table = run / 'sensed_table.yaml'
-        if not polite(['scripts/sense_table_zed.py', '--table', args.table, '--lift-m', f'{lift:.4f}', '--out', str(table)]):
+        camera_lift = args.camera_lift if args.mode == 'sim' else lift
+        if not polite(['scripts/sense_table_zed.py', '--table', args.table, '--lift-m', f'{camera_lift:.4f}',
+                       '--out', str(table)]):
             return abort('Table sensing failed (see above).')
     pending = run / 'plan.pending.yaml'
     if not polite(['scripts/make_wipe_area.py', *plan_args, '--table-file', str(table), '--output', str(pending)]):
