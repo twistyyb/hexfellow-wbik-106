@@ -58,14 +58,16 @@ def plan(document, lift_m):
     """Planned hand and base paths in the odometry frame, from the nominal carry pose at this lift."""
     from scipy.spatial.transform import Rotation
     from hexfellow_deploy.trajectory import FollowOptions, trajectory_from_spec
-    from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+    from hexfellow_deploy.trajectory.base_reference import auto_base_reference, path_reference
     rotation = Rotation.from_quat(CARRY_QUAT).as_matrix()
     z = 0.87837152 + lift_m - .30
     start = {side: (np.array([0.5059, sign * 0.2453, z]), rotation) for side, sign in (('left', 1), ('right', -1))}
     options = FollowOptions.from_dict(document.get('options'))
     trajectory = trajectory_from_spec(document, start, base_xy_yaw=np.zeros(3))
     reference = None
-    if options.base_reference:
+    if options.base_reference and document.get('base'):
+        reference = path_reference(document['base'], np.zeros(3))
+    elif options.base_reference:
         reference = auto_base_reference(trajectory, np.zeros(3), window_s=options.base_reference_window_s,
                                         lead_s=options.base_reference_lead_s,
                                         sideways_only=options.base_reference_sideways_only,
@@ -74,7 +76,8 @@ def plan(document, lift_m):
     hand = [[round(float(t), 2), *np.round(trajectory.sample(t)['right'].position, 4).tolist()] for t in times]
     base = [] if reference is None else [[round(float(t), 2), *np.round(reference(t), 4).tolist()] for t in times]
     steps = stages_for(document)
-    return dict(duration_s=float(trajectory.duration), hand=hand, base=base, wipe_from_s=float(steps[-1][1]))
+    wipes = [[a, b] for label, a, b in steps if label.startswith('Wipe')] or [[steps[-1][1], None]]
+    return dict(duration_s=float(trajectory.duration), hand=hand, base=base, wipes=wipes, area=document.get('area_view'))
 
 
 class RunWatcher:
@@ -271,7 +274,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
 const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
 function draw(s){const c=$('map').getContext('2d'),W=1000,H=760;c.clearRect(0,0,W,H);if(!s.plan)return;
-const pts=[[0,0]].concat(s.plan.hand.map(p=>[p[1],p[2]]),s.plan.base.map(p=>[p[1],p[2]]),(s.trail||[]).map(p=>[p[0],p[1]]));
+const V=s.plan.area,corners=V?[[V.edge_x,V.corner_y],[V.edge_x+V.depth,V.corner_y-V.width]]:[];const pts=[[0,0]].concat(corners,s.plan.hand.map(p=>[p[1],p[2]]),s.plan.base.map(p=>[p[1],p[2]]),(s.trail||[]).map(p=>[p[0],p[1]]));
 let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const m=.45,x0=Math.min(...xs)-m,x1=Math.max(...xs)+m,y0=Math.min(...ys)-m,y1=Math.max(...ys)+m;
 const k=Math.min(W/(y1-y0),H/(x1-x0));const P=(x,y)=>[W/2-(y-(y0+y1)/2)*k,H/2-(x-(x0+x1)/2)*k];
 c.strokeStyle='#2a2a2a';c.fillStyle='#666';c.font='14px system-ui';for(let g=Math.ceil(x0*5)/5;g<x1;g+=.2){let a=P(g,y0),b=P(g,y1);c.beginPath();c.moveTo(0,a[1]);c.lineTo(W,a[1]);c.stroke();c.fillText(g.toFixed(1)+' m fwd',4,a[1]-3)}
@@ -279,7 +282,10 @@ for(let g=Math.ceil(y0*5)/5;g<y1;g+=.2){let a=P(x0,g);c.beginPath();c.moveTo(a[0
 const line=(q,color,w,dash)=>{c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.stroke();c.setLineDash([])};
 const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%5)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
 const E=s.eraser,pad=(x,y)=>{let L=E.pad_size_m[0],Wd=E.pad_size_m[1],o=E.pad_offset_from_grasp_xy_m,a=P(x+o[0]+L/2,y+o[1]+Wd/2);return[a[0],a[1],Wd*k,L*k]};
-c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(p[0]>=s.plan.wipe_from_s&&i%3==0)c.fillRect(...pad(p[1],p[2]))});
+const A=s.plan.area;if(A){let a=P(A.edge_x+A.depth,A.corner_y),w=A.width*k,h=A.depth*k;c.fillStyle='rgba(255,255,255,0.08)';c.fillRect(a[0],a[1],w,h);c.strokeStyle='#ddd';c.lineWidth=1.5;c.strokeRect(a[0],a[1],w,h);
+c.strokeStyle='#b84';c.lineWidth=3;c.beginPath();c.moveTo(...P(A.edge_x,A.corner_y+.4));c.lineTo(...P(A.edge_x,A.corner_y-A.width-.5));c.stroke();c.fillStyle='#b84';c.fillText('table edge',...P(A.edge_x-.04,A.corner_y+.4));
+if(A.leg_y!=null){let q=P(A.edge_x+.02,A.leg_y);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
+c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%3==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
 line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
 const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');
 line(s.trail||[],'#4d8',3);line(s.hand_trail||[],'#fff',1.5);

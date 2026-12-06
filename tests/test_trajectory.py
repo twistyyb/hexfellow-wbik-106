@@ -12,7 +12,7 @@ from hexfellow_deploy.workspace import activate
 WORKSPACE = activate(Path(__file__).resolve().parents[1])
 from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
 from hexfellow_deploy.trajectory import FollowOptions, FunctionTrajectory, SegmentTrajectory, trajectory_from_spec
-from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+from hexfellow_deploy.trajectory.base_reference import auto_base_reference, path_reference
 from hexfellow_deploy.trajectory.trajectory import ramped
 
 START = {"right": (np.array([0.5, -0.3, 1.0]), np.eye(3)),
@@ -264,3 +264,25 @@ def test_wipe_side_circles_and_lift_from_the_contact_calibration():
     hand = np.array([trajectory.sample(t)["right"].position for t in np.linspace(wipe_from + 8, trajectory.duration - 8, 400)])
     assert abs(np.ptp(hand[:, 0]) - 0.12) < 0.005
     assert abs(trajectory.sample(trajectory.duration)["right"].position[1] - start["right"][0][1] + 0.36) < 0.01
+
+
+def test_wipe_area_plans_three_rows_far_first_within_the_limits():
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    document = module.build()
+    plan = document["plan"]
+    assert plan["chassis_gaps"][0] >= -0.11 and plan["chassis_gaps"][0] < plan["chassis_gaps"][1] < plan["chassis_gaps"][2]
+    assert plan["sideways_travel"] <= 0.36
+    labels = [label for label, _, _ in document["stages"]]
+    assert [l.split()[1] for l in labels if l.startswith("Wipe")] == ["far", "middle", "near"]
+    reference = path_reference(document["base"], [0., 0., 0.])
+    far = next(s for s in document["stages"] if s[0].startswith("Wipe far"))
+    assert abs(reference(far[1] + 1)[0] - (0.30 - plan["chassis_gaps"][0])) < 1e-3
+    assert module.coverage(document) > 0.9
+    with pytest.raises(ValueError, match="leg"):
+        module.build(leg_right_m=0.40)
+    with pytest.raises(ValueError, match="under"):
+        module.build(depth_m=0.55)
+    with pytest.raises(ValueError, match="gap"):
+        module.build(gap_m=0.2)

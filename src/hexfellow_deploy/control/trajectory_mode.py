@@ -37,6 +37,9 @@ class TrajectoryRun:
             from hexfellow_deploy.wiping.base_reference import BaseReferenceSettings, base_reference
             self.reference = base_reference(self.trajectory, base, keepout,
                                             BaseReferenceSettings(**self.document.get('base_reference', {})))
+        elif options.base_reference and self.document.get('base'):
+            from hexfellow_deploy.trajectory.base_reference import path_reference
+            self.reference = path_reference(self.document['base'], base)
         elif options.base_reference:
             from hexfellow_deploy.trajectory.base_reference import auto_base_reference
             self.reference = auto_base_reference(self.trajectory, base, window_s=options.base_reference_window_s,
