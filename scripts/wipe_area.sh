@@ -9,6 +9,7 @@
 #   --radius 0.08 --creep 0.012 --circle-time 4.5 --max-under 0.11
 #
 # Table from the head camera (Eva's ZED sensing) instead of placing by hand:
+#   --yaw -5 for a table turned 5 deg clockwise (seen from above), when placing by hand
 #   scripts/wipe_area.sh robot --sense --sense-lift <lift the robot reports now> [--leg-right m]
 # senses configs/scenes/whiteboard.yaml into runs/sensed_table.yaml and plans from it; --table-file <yaml>
 # plans from an existing description. The robot must not move between sensing and the run.
@@ -21,7 +22,7 @@ while [ $# -gt 0 ]; do
     --sense) sense=1; shift; continue ;;
     --sense-lift) sense_lift=$2 ;; --table-file) file_table=$2 ;;
     --lift) lift=$2 ;; --table-height) table=$2 ;; --press) press=$2 ;;
-    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under) plan+=("$1" "$2") ;;
+    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2

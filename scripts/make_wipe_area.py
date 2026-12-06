@@ -211,9 +211,11 @@ def main():
     parser.add_argument('--leg-right', type=float, help='right leg inner face, m right of the corner')
     parser.add_argument('--table-file', help='sensed or nominal table description: sets --gap, --corner-right and the '
                                              'table yaw, and draws the table and tags')
+    parser.add_argument('--yaw', type=float, default=0., help='table turn seen from above, deg, counterclockwise positive '
+                                                          '(5 deg clockwise is -5); ignored with --table-file')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
-    gap, corner_right, yaw, view = args.gap, args.corner_right, 0., None
+    gap, corner_right, yaw, view = args.gap, args.corner_right, math.radians(args.yaw), None
     if args.table_file:
         gap, corner_right, yaw, height, view = table_geometry(args.table_file)
         print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
