@@ -68,6 +68,8 @@ echo "Trajectory view: $url"
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 $url/watched)" != yes ]; then
   (xdg-open $url >/dev/null 2>&1 &)
 fi
+common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"} ${wait[@]+"${wait[@]}"}
+        --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"
