@@ -9,6 +9,7 @@
 #   --radius 0.08 --creep 0.012 --circle-time 4.5 --max-under 0.11
 #
 # Table from the head camera instead of placing by hand:
+#   --yaw-correct -5 turns a sensed table 5 deg clockwise (seen from above) about the area corner
 #   scripts/wipe_area.sh robot --sense [--lift 0.38] [--leg-right 0.86]
 # The run moves the lift (first GO), senses the table at the measured height, plans, and asks a second GO
 # before the arms and base move. --table-file <yaml> plans from an existing description.
@@ -21,7 +22,7 @@ while [ $# -gt 0 ]; do
     --sense) sense=1; shift; continue ;;
     --table-file) file_table=$2 ;;
     --lift) lift=$2 ;; --table-height) table=$2 ;; --press) press=$2 ;;
-    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw) plan+=("$1" "$2") ;;
+    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw|--yaw-correct) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2

@@ -308,3 +308,19 @@ def test_wipe_area_plans_from_a_turned_table_description(tmp_path):
         assert abs((corner - base[:2]) @ inward - 0.309 - document["plan"]["chassis_gaps"][index]) < 2e-3
     assert module.coverage(document) > 0.9
     assert len(view["tags"]) == 4 and abs(height - 0.76) < 1e-9
+
+
+def test_wipe_area_yaw_correction_turns_the_table_about_the_area_corner():
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = WORKSPACE / "configs/scenes/whiteboard.yaml"
+    plain = module.build(**_planned(module, path, 0.))["area_view"]
+    turned = module.build(**_planned(module, path, np.radians(-5)))["area_view"]
+    assert np.allclose(plain["corner"], turned["corner"], atol=1e-3)
+    assert abs(np.degrees(np.arctan2(turned["inward"][1], turned["inward"][0])) + 5) < 1e-3
+
+
+def _planned(module, path, correction):
+    gap, corner_right, yaw, _, view = module.table_geometry(path, correction)
+    return dict(gap_m=gap, corner_right_m=corner_right, yaw_rad=yaw, table_view=view)

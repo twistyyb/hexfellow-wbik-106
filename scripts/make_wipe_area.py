@@ -59,16 +59,20 @@ def hold(duration):
     return {'type': 'hold', 'duration': duration}, {'type': 'hold', 'duration': duration}
 
 
-def table_geometry(path):
+def table_geometry(path, yaw_correct_rad=0.):
     """(gap, corner_right, yaw, surface height, view) of a table description, from the robot at the odometry
-    origin facing +x. The area's close-left corner is the table description's near-left corner."""
+    origin facing +x. The area's close-left corner is the table description's near-left corner.
+    yaw_correct_rad turns the table about that corner (counterclockwise from above), for a sensed angle that is
+    off, e.g. from tags that aren't exactly where the description puts them."""
     document = yaml.safe_load(Path(path).read_text())
     table = document['table']
     x, y, yaw = table['pose_odometry_xyyaw']
     depth, width = table['size_m']
     centre = np.array([x, y])
+    corner = centre - turn_z(yaw, (1, 0)) * depth / 2 + turn_z(yaw, (0, 1)) * width / 2
+    yaw += yaw_correct_rad
     n, t = turn_z(yaw, (1, 0)), turn_z(yaw, (0, 1))
-    corner = centre - n * depth / 2 + t * width / 2
+    centre = corner + n * depth / 2 - t * width / 2
     at = lambda dx, dy: [round(float(v), 4) for v in centre + n * dx + t * dy]
     view = dict(table=[at(-depth / 2, width / 2), at(-depth / 2, -width / 2), at(depth / 2, -width / 2),
                        at(depth / 2, width / 2)],
@@ -216,11 +220,13 @@ def main():
                                              'table yaw, and draws the table and tags')
     parser.add_argument('--yaw', type=float, default=0., help='table turn seen from above, deg, counterclockwise positive '
                                                           '(5 deg clockwise is -5); ignored with --table-file')
+    parser.add_argument('--yaw-correct', type=float, default=0.,
+                        help='with --table-file, turn the sensed table about the area corner, deg counterclockwise')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     gap, corner_right, yaw, view = args.gap, args.corner_right, math.radians(args.yaw), None
     if args.table_file:
-        gap, corner_right, yaw, height, view = table_geometry(args.table_file)
+        gap, corner_right, yaw, height, view = table_geometry(args.table_file, math.radians(args.yaw_correct))
         print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
               f'{height:.3f} m, near edge {gap:.2f} m ahead of the base front, corner {-corner_right:+.2f} m left, '
               f'turned {math.degrees(yaw):+.1f} deg')

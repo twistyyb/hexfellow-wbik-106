@@ -205,7 +205,8 @@ class RunWatcher:
                 odometry=odometry.get('odom'), body_velocity=odometry.get('body_velocity'),
                 base_command=(row.get('reference') or {}).get('base_velocity_body'),
                 hand=self.hand_trail[-1] if self.hand_trail else None, hand_speed=self.hand_speed,
-                trail=self.trail[-3000:], hand_trail=self.hand_trail[-3000:], fault=fault, closed=closed)
+                trail=self.trail[::max(1, len(self.trail) // 400)], hand_trail=self.hand_trail[::max(1, len(self.hand_trail) // 600)],
+                fault=fault, closed=closed)
 
     def snapshot(self):
         with self.lock:
@@ -280,14 +281,14 @@ const k=Math.min(W/(y1-y0),H/(x1-x0));const P=(x,y)=>[W/2-(y-(y0+y1)/2)*k,H/2-(x
 c.strokeStyle='#2a2a2a';c.fillStyle='#666';c.font='14px system-ui';for(let g=Math.ceil(x0*5)/5;g<x1;g+=.2){let a=P(g,y0),b=P(g,y1);c.beginPath();c.moveTo(0,a[1]);c.lineTo(W,a[1]);c.stroke();c.fillText(g.toFixed(1)+' m fwd',4,a[1]-3)}
 for(let g=Math.ceil(y0*5)/5;g<y1;g+=.2){let a=P(x0,g);c.beginPath();c.moveTo(a[0],0);c.lineTo(a[0],H);c.stroke();c.fillText(g.toFixed(1),a[0]+3,H-5)}
 const line=(q,color,w,dash)=>{c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.stroke();c.setLineDash([])};
-const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%5)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
+const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%3)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
 const E=s.eraser,pad=(x,y)=>{let L=E.pad_size_m[0],Wd=E.pad_size_m[1],o=E.pad_offset_from_grasp_xy_m,a=P(x+o[0]+L/2,y+o[1]+Wd/2);return[a[0],a[1],Wd*k,L*k]};
 const A=s.plan.area,poly=(q,fill,stroke,w)=>{c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.closePath();if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke()}};
 if(A){if(A.table){poly(A.table,'rgba(200,150,90,0.12)','#b84',2);c.fillStyle='#b84';c.fillText(`table ${A.height.toFixed(3)} m (${A.sensed?'sensed':'nominal'})`,...P(A.table[3][0]+.03,A.table[3][1]))}
 poly(A.area,'rgba(255,255,255,0.08)','#ddd',1.5);c.fillStyle='#ddd';c.fillText('wipe area',...P(A.area[3][0]+.02,A.area[3][1]));
 (A.tags||[]).forEach(t=>{let h=A.tag_size/2,u=[A.inward[0]*h,A.inward[1]*h],v=[A.right[0]*h,A.right[1]*h],q=[[1,1],[1,-1],[-1,-1],[-1,1]].map(([i,j])=>[t[1]+i*u[0]+j*v[0],t[2]+i*u[1]+j*v[1]]);poly(q,'#eee','#000',1);c.fillStyle='#000';c.fillText(t[0],...P(t[1]-.012,t[2]+.012))});
 if(A.leg){let q=P(A.leg[0],A.leg[1]);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
-c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%3==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
+c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%6==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
 line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
 const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');
 line(s.trail||[],'#4d8',3);line(s.hand_trail||[],'#fff',1.5);
@@ -296,7 +297,9 @@ c.strokeStyle='#4d8';c.lineWidth=2;let a=B(0,0);c.beginPath();c.arc(a[0],a[1],.3
 c.fillStyle='#4d8';c.beginPath();c.arc(a[0],a[1],6,0,7);c.fill();
 if(s.body_velocity){let v=s.body_velocity,e=B(v[0]*5,v[1]*5);c.strokeStyle='#f55';c.lineWidth=4;c.beginPath();c.moveTo(...a);c.lineTo(...e);c.stroke();c.fillStyle='#f55';c.fillText('base velocity x5 s',e[0]+5,e[1])}
 if(s.hand){c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(...pad(s.hand[0],s.hand[1]));let q=P(s.hand[0],s.hand[1]);c.fillStyle='#fff';c.beginPath();c.arc(q[0],q[1],7,0,7);c.fill()}}
+let planKey=null,planData=null;
 async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
+if(!s.plan){planKey=null;planData=null}else if(planKey!==s.key){let p=await(await fetch('/plan')).json();if(p){p.hand=p.hand.filter((q,i)=>i%2==0);p.base=p.base.filter((q,i)=>i%2==0);planKey=s.key;planData=p}}s.plan=planData;
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
 $('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
 $('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
@@ -307,7 +310,7 @@ let v=s.body_velocity;let n=[['Lift height',f(s.lift_m,3)+' m'],['Base speed',v?
 ['Hand speed',s.hand_speed==null?'-':(s.hand_speed*100).toFixed(1)+' cm/s'],['Hand height',s.hand?f(s.hand[2])+' m':'-'],
 ['Base forward / left / yaw',s.odometry?`${f(s.odometry[0])} / ${f(s.odometry[1])} m / ${(s.odometry[2]*57.3).toFixed(1)} deg`:'-'],
 ['Tick interval',f(s.interval_ms,1)+' ms'],['Controller',s.ik_mode||'-']];
-$('numbers').innerHTML=n.map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td></tr>`).join('');draw(s)}}catch(e){}setTimeout(tick,250)}tick()
+$('numbers').innerHTML=n.map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td></tr>`).join('');draw(s)}}catch(e){}setTimeout(tick,1000)}tick()
 </script></body></html>"""
 
 
@@ -336,9 +339,13 @@ def main():
         def do_GET(self):
             if self.path == '/':
                 self.reply(200, 'text/html', page)
-            elif self.path == '/status':
+            elif self.path == '/status':   # small and frequent; the plan is large and fetched once per key
                 last_view[0] = time.monotonic()
-                self.reply(200, 'application/json', json.dumps(watcher.snapshot()).encode())
+                state = watcher.snapshot()
+                state['plan'] = None if state.get('plan') is None else True
+                self.reply(200, 'application/json', json.dumps(state).encode())
+            elif self.path == '/plan':
+                self.reply(200, 'application/json', json.dumps(watcher.snapshot().get('plan')).encode())
             elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)
                 self.reply(200, 'text/plain', b'yes' if time.monotonic() - last_view[0] < 5 else b'no')
             elif self.path.startswith('/video/') and self.path[7:] in cameras:
