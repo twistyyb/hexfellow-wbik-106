@@ -202,7 +202,7 @@ The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`
 - [ ] Switch `configs/hardware/wbik_robot/` to the UMI profile and re-sign the binding (`scripts/rebind_research.py`)
 - [ ] Replace the sim plant's GP80 jaws with the UMI fingers (two revolute joints per gripper) for pickup in sim
 - [x] Copy the gripper driver into the repo without its GitHub run-log push, and an eraser-hold script with re-grips (`src/hexfellow_deploy/umi_gripper/`, `scripts/umi_hold.py`); software board only (2026-12-05)
-- [ ] Tape the eraser to a rigid part of the right gripper; measure where its wiping face sits relative to the arm flange
+- [ ] After each re-tape of the eraser, redo Bryan's contact calibration (`configs/wiping/eraser.yaml`) and check the felt touches along its whole length; photos can't register it to a few mm (tried 2026-12-05)
 - [ ] Confirm which gripper is on the left hand: `facts.py` names 003L and 003R after the board, not the arm. Read-only: move a finger by hand and watch which board's encoder changes
 - [ ] Re-anchor the table to odometry from markers during a run
 - [ ] Confirm the keep-out at slow speed next to the real table
