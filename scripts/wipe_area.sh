@@ -9,6 +9,7 @@
 #   --radius 0.08 --creep 0.012 --circle-time 4.5 --max-under 0.11
 #
 # Table from the head camera instead of placing by hand:
+#   --area-right 0.06 (default): the area's left edge sits this far right of the film's close-left corner
 #   --yaw-correct -5 turns a sensed table 5 deg clockwise (seen from above) about the area corner
 #   scripts/wipe_area.sh robot --sense [--lift 0.38] [--leg-right 0.86]
 # The run moves the lift (first GO), senses the table at the measured height, plans, and asks a second GO
