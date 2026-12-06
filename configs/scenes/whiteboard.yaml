@@ -1,0 +1,18 @@
+# The 90 x 56 cm whiteboard piece on a lab table, tagged with the 10 cm tags from runs/whiteboard/whiteboard_tags.pdf.
+# Same schema and frames as wipe_table.yaml: x away from the robot, y left, origin at the board centre. Pose and
+# height are nominal until sensed: the robot starts about 1 m back from the near (long) edge, facing it.
+# Tag centres were measured by hand to about 1 cm on 2026-12-05; 1 and 3 sit outside the board, 0 on it.
+# No two tags share an x or y, so sensing keeps the size below and fits only pose and height.
+schema_version: 1
+table:
+  size_m: [0.56, 0.90]
+  surface_height_m: 0.76
+  pose_odometry_xyyaw: [1.28, 0.0, 0.0]
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.10
+  corners:
+    - {id: 0, center_table_m: [-0.220, -0.380]}
+    - {id: 1, center_table_m: [0.347, -0.384]}
+    - {id: 2, center_table_m: [0.343, 0.516]}
+    - {id: 3, center_table_m: [-0.213, 0.518]}
