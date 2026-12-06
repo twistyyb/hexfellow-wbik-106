@@ -12,7 +12,7 @@ from hexfellow_deploy.workspace import activate
 WORKSPACE = activate(Path(__file__).resolve().parents[1])
 from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
 from hexfellow_deploy.trajectory import FollowOptions, FunctionTrajectory, SegmentTrajectory, trajectory_from_spec
-from hexfellow_deploy.trajectory.base_reference import auto_base_reference
+from hexfellow_deploy.trajectory.base_reference import auto_base_reference, path_reference
 from hexfellow_deploy.trajectory.trajectory import ramped
 
 START = {"right": (np.array([0.5, -0.3, 1.0]), np.eye(3)),
@@ -202,3 +202,125 @@ def test_a_trajectory_can_raise_the_arm_speed_cap_for_its_own_controller(tmp_pat
             assert max(limits) == pytest.approx(expected)
         finally:
             plant.close()
+
+
+def test_sideways_only_base_reference_keeps_forward_position_and_heading():
+    spec = {"hands": {"right": [{"type": "line", "by": [0.2, -0.3, 0.0], "duration": 6.0,
+                                 "rotate": {"axis": [0, 0, 1], "angle_deg": 20}}], "left": "hold"}}
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = SegmentTrajectory(spec, start)
+    reference = auto_base_reference(trajectory, [0.1, 0.2, 0.3], window_s=0., sideways_only=True)
+    lateral = np.array([-np.sin(0.3), np.cos(0.3)])
+    for t in np.linspace(0, 6, 13):
+        pose = reference(t)
+        assert abs(pose[2] - 0.3) < 1e-12
+        assert abs((pose[:2] - [0.1, 0.2]) @ np.array([np.cos(0.3), np.sin(0.3)])) < 1e-12
+    assert reference(6.)[:2] @ lateral < np.array([0.1, 0.2]) @ lateral - 0.2
+
+
+def test_wipe_side_builder_drives_forward_then_only_slides_sideways():
+    spec = importlib.util.spec_from_file_location("make_wipe_side", WORKSPACE / "scripts/make_wipe_side.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    document = module.build(0.3, 0.36)
+    options = FollowOptions.from_dict(document["options"])
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = trajectory_from_spec(document, start)
+    reference = auto_base_reference(trajectory, [0., 0., 0.], window_s=options.base_reference_window_s,
+                                    sideways_only=True, sideways_from_s=options.base_reference_sideways_from_s)
+    late = [reference(t) for t in np.linspace(options.base_reference_sideways_from_s + 6, trajectory.duration, 40)]
+    assert max(abs(p[0] - 0.3) for p in late) < 1e-6
+    assert abs(late[-1][1] + 0.36) < 1e-3
+
+
+def test_run_panel_plans_the_wipe_with_the_approach_in_two_dimensions():
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, WORKSPACE / f"scripts/{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    wipe, panel = load("make_wipe_side"), load("run_panel")
+    document = wipe.build(0.2, 0.36)
+    plan = panel.plan(document, 0.31)
+    labels = [label for label, _, _ in panel.stages_for(document)]
+    assert labels[0].startswith("Approach") and labels[-1].startswith("Wipe")
+    assert abs(plan["base"][-1][1] - 0.2) < 1e-3 and abs(plan["base"][-1][2] + 0.36) < 1e-3
+    hand_x = [row[1] for row in plan["hand"] if row[0] > document["stages"][-1][1] + 2]
+    assert max(hand_x) - min(hand_x) > 0.19
+
+
+def test_wipe_side_circles_and_lift_from_the_contact_calibration():
+    spec = importlib.util.spec_from_file_location("make_wipe_side", WORKSPACE / "scripts/make_wipe_side.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.lift_for_table(0.75) == (0.365, 0.089)
+    assert module.lift_for_table(0.76, press_m=0.005)[0] == 0.37
+    with pytest.raises(ValueError):
+        module.lift_for_table(0.9)
+    document = module.build(0.2, 0.36, pattern="circles", radius_m=0.06)
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = trajectory_from_spec(document, start)
+    wipe_from = document["stages"][-1][1]
+    hand = np.array([trajectory.sample(t)["right"].position for t in np.linspace(wipe_from + 8, trajectory.duration - 8, 400)])
+    assert abs(np.ptp(hand[:, 0]) - 0.12) < 0.005
+    assert abs(trajectory.sample(trajectory.duration)["right"].position[1] - start["right"][0][1] + 0.36) < 0.01
+
+
+def test_wipe_area_plans_three_rows_far_first_within_the_limits():
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    document = module.build()
+    plan = document["plan"]
+    assert plan["chassis_gaps"][0] >= -0.11 and plan["chassis_gaps"][0] < plan["chassis_gaps"][1] < plan["chassis_gaps"][2]
+    assert plan["sideways_travel"] <= 0.36
+    labels = [label for label, _, _ in document["stages"]]
+    assert [l.split()[1] for l in labels if l.startswith("Wipe")] == ["far", "middle", "near"]
+    reference = path_reference(document["base"], [0., 0., 0.])
+    far = next(s for s in document["stages"] if s[0].startswith("Wipe far"))
+    assert abs(reference(far[1] + 1)[0] - (0.30 - plan["chassis_gaps"][0])) < 1e-3
+    assert module.coverage(document) > 0.9
+    with pytest.raises(ValueError, match="leg"):
+        module.build(leg_right_m=0.40)
+    with pytest.raises(ValueError, match="under"):
+        module.build(depth_m=0.55)
+    with pytest.raises(ValueError, match="0.30 m"):
+        module.build(gap_m=0.2)
+
+
+def test_wipe_area_plans_from_a_turned_table_description(tmp_path):
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    table = yaml.safe_load((WORKSPACE / "configs/scenes/whiteboard.yaml").read_text())
+    table["table"]["pose_odometry_xyyaw"] = [1.15, -0.1, 0.14]
+    path = tmp_path / "table.yaml"
+    path.write_text(yaml.safe_dump(table))
+    gap, corner_right, yaw, height, view = module.table_geometry(path)
+    document = module.build(gap_m=gap, corner_right_m=corner_right, yaw_rad=yaw, table_view=view)
+    yaml.safe_dump(document)
+    reference = path_reference(document["base"], [0., 0., 0.])
+    inward, corner = np.array(document["area_view"]["inward"]), np.array(document["area_view"]["corner"])
+    for index, label in enumerate(("far", "middle", "near")):
+        start = next(s for s in document["stages"] if s[0].startswith(f"Wipe {label}"))[1]
+        base = reference(start + 5)
+        assert abs(base[2] - 0.14) < 1e-3
+        assert abs((corner - base[:2]) @ inward - 0.309 - document["plan"]["chassis_gaps"][index]) < 2e-3
+    assert module.coverage(document) > 0.9
+    assert len(view["tags"]) == 4 and abs(height - 0.76) < 1e-9
+
+
+def test_wipe_area_yaw_correction_turns_the_table_about_the_area_corner():
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = WORKSPACE / "configs/scenes/whiteboard.yaml"
+    plain = module.build(**_planned(module, path, 0.))["area_view"]
+    turned = module.build(**_planned(module, path, np.radians(-5)))["area_view"]
+    assert np.allclose(plain["corner"], turned["corner"], atol=1e-3)
+    assert abs(np.degrees(np.arctan2(turned["inward"][1], turned["inward"][0])) + 5) < 1e-3
+
+
+def _planned(module, path, correction):
+    gap, corner_right, yaw, _, view = module.table_geometry(path, correction)
+    return dict(gap_m=gap, corner_right_m=corner_right, yaw_rad=yaw, table_view=view)

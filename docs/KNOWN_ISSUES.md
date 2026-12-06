@@ -34,7 +34,7 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Base ripple while wiping | fixed in sim by 6 s strokes (`wipe_lap.yaml`): 0.035 -> 0.003 m/s; 3 s strokes need the elbow over the 1.2 rad/s arm cap, and raising the cap to 1.8 faults on the short side | [ran] `docs/TRAJECTORIES.md` |
 | Task priorities, relative-hand task | missing | [code] |
 | Swerve or wheel model | missing; base is 3 ideal velocity joints | [code] |
-| Base state in runtime topics | missing; `feedback` has lift and arm joints only. The Mac script reads `SimulationPlant.read_odometry()` directly | [code] |
+| Base state in runtime topics | wheel odometry now travels in the `feedback` topic (sim and robot backends); the runtime runs the whole-body IK for base-enabled configs and plays `--trajectory` YAMLs. Sim: runtime executor matches the Mac script (moving circle 7.37 mm peak); not run on the robot | [ran] |
 | Vendor odometry | read only in `robotics/hardware/` session paths; accuracy unmeasured | [code] |
 | Whole-body benchmark | missing; existing metrics are base-relative | [code] |
 | Real lift | one 0.27 s log window shows slow motion against a 25 mm/s reference | [log] `evidence/20261005_firmware_timeout/` |

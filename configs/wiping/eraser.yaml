@@ -1,0 +1,13 @@
+# The eraser in the right gripper, and the contact calibration for it.
+pad_size_m: [0.115, 0.06]              # along robot forward, across; only part of it presses evenly
+pad_offset_from_grasp_xy_m: [0.0, 0.0]   # pad centre from the grasp point; unknown until registered
+# Calibrated on the robot on 2026-12-05: lift 0.365 m on the lab table rubbed the ink off.
+# table_height_m is a tape measurement; when the ArUco tags measure this same table, put that reading
+# here so the camera's own height error cancels.
+# In that run (145605) the grasp point measured 0.847 m (commanded 0.839): the table held the arm about
+# 8 mm above its command. In the air (run 162247, lift 0.415) it sagged 5 mm below, so contact deflects
+# the arm about 13 mm at this setting.
+contact:
+  lift_m: 0.365
+  table_height_m: 0.75
+  sensed_table_height_m: null   # the head camera's reading of this same table, once recorded

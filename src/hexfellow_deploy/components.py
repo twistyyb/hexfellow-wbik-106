@@ -16,10 +16,12 @@ from .workspace import activate, build_shared_executor
 class ControlComponent(DABaseInterface):
     def __init__(self, name, request, status, frames, feedback, backend_status, workspace,
                  output, period_s, time_budget, health_timeout_s=.1, startup_carry=False,
-                 inject_every=0, inject_delay_s=0., receipts=None, interactive_hardware=False):
+                 inject_every=0, inject_delay_s=0., receipts=None, interactive_hardware=False, trajectory=None, await_trajectory=False):
         super().__init__(name, [request, status, frames, feedback, backend_status]
                          +([receipts] if receipts is not None else []), time_budget)
         self.interactive_hardware = interactive_hardware
+        self.trajectory = trajectory
+        self.await_trajectory = await_trajectory
         self.receipts = receipts
         self.request, self.status = request, status
         self.frames, self.feedback, self.backend_status = frames, feedback, backend_status
@@ -94,9 +96,20 @@ class ControlComponent(DABaseInterface):
             state = dict(state, phase='initialized')
             self.status.put(state, timeout=.01)
             seed = plant.wait_ready(lambda: self.stopping)
-            executor.ik.initialize_reference(seed,stationary_reference=True)
+            if executor.whole_body:
+                # The seed comes from the backend's status, not the latest feedback row; the robot is
+                # stationary at acquisition, so the latest published odometry belongs with it.
+                executor.ik.initialize_reference(seed, plant.selected.get('odometry'), stationary_reference=True)
+            else:
+                executor.ik.initialize_reference(seed,stationary_reference=True)
             if self.startup_carry:
                 executor.start_carry(load_ik_pose(DEFAULT_STARTUP_POSE), plant.read())
+            pending = None
+            if self.trajectory and self.await_trajectory:
+                from .control.pending_plan import PendingPlan
+                pending = PendingPlan(self.trajectory, output)
+            elif self.trajectory:
+                executor.start_trajectory(self.trajectory)
             self._ready.value = True
             state = dict(phase="running", diagnostic={'mode': 'startup_carry' if self.startup_carry else 'hold'},
                          request_id=None, controller=executor.ik.report)
@@ -165,6 +178,8 @@ class ControlComponent(DABaseInterface):
                     time.sleep(self.inject_delay)
                     # Read actual new feedback after the injected delay.
                     measured = plant.read()
+                if pending is not None and pending.poll(executor, measured):
+                    pending = None
                 def feedback_wait(retries):
                     nonlocal state
                     state = dict(state, phase='waiting_for_feedback', feedback_refresh_retries=retries)
@@ -206,6 +221,7 @@ class ControlComponent(DABaseInterface):
                         mit=encode_mit(executor.ik.last_result.mit),
                         reference_velocity={n:float(executor.ik.last_result.velocity[i]) for n,i in executor.ik.indices.items()},
                         source_received=plant.received_for(measured),
+                        odometry=plant.odometry_for(measured) if executor.whole_body else None,
                         active_tcp_targets={side: dict(position_m=pose.translation.tolist(), rotation=pose.rotation.tolist())
                             for side,pose in manual.targets.items()} if manual is not None and manual.targets is not None
                         else None if executor.target is None or executor.requires_base else {
