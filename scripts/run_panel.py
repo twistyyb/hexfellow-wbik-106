@@ -274,7 +274,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
 const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
 function draw(s){const c=$('map').getContext('2d'),W=1000,H=760;c.clearRect(0,0,W,H);if(!s.plan)return;
-const V=s.plan.area,corners=V?[[V.edge_x,V.corner_y],[V.edge_x+V.depth,V.corner_y-V.width]]:[];const pts=[[0,0]].concat(corners,s.plan.hand.map(p=>[p[1],p[2]]),s.plan.base.map(p=>[p[1],p[2]]),(s.trail||[]).map(p=>[p[0],p[1]]));
+const V=s.plan.area,corners=V?V.area.concat(V.table||[],(V.tags||[]).map(t=>[t[1],t[2]])):[];const pts=[[0,0]].concat(corners,s.plan.hand.map(p=>[p[1],p[2]]),s.plan.base.map(p=>[p[1],p[2]]),(s.trail||[]).map(p=>[p[0],p[1]]));
 let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const m=.45,x0=Math.min(...xs)-m,x1=Math.max(...xs)+m,y0=Math.min(...ys)-m,y1=Math.max(...ys)+m;
 const k=Math.min(W/(y1-y0),H/(x1-x0));const P=(x,y)=>[W/2-(y-(y0+y1)/2)*k,H/2-(x-(x0+x1)/2)*k];
 c.strokeStyle='#2a2a2a';c.fillStyle='#666';c.font='14px system-ui';for(let g=Math.ceil(x0*5)/5;g<x1;g+=.2){let a=P(g,y0),b=P(g,y1);c.beginPath();c.moveTo(0,a[1]);c.lineTo(W,a[1]);c.stroke();c.fillText(g.toFixed(1)+' m fwd',4,a[1]-3)}
@@ -282,9 +282,11 @@ for(let g=Math.ceil(y0*5)/5;g<y1;g+=.2){let a=P(x0,g);c.beginPath();c.moveTo(a[0
 const line=(q,color,w,dash)=>{c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.stroke();c.setLineDash([])};
 const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%5)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
 const E=s.eraser,pad=(x,y)=>{let L=E.pad_size_m[0],Wd=E.pad_size_m[1],o=E.pad_offset_from_grasp_xy_m,a=P(x+o[0]+L/2,y+o[1]+Wd/2);return[a[0],a[1],Wd*k,L*k]};
-const A=s.plan.area;if(A){let a=P(A.edge_x+A.depth,A.corner_y),w=A.width*k,h=A.depth*k;c.fillStyle='rgba(255,255,255,0.08)';c.fillRect(a[0],a[1],w,h);c.strokeStyle='#ddd';c.lineWidth=1.5;c.strokeRect(a[0],a[1],w,h);
-c.strokeStyle='#b84';c.lineWidth=3;c.beginPath();c.moveTo(...P(A.edge_x,A.corner_y+.4));c.lineTo(...P(A.edge_x,A.corner_y-A.width-.5));c.stroke();c.fillStyle='#b84';c.fillText('table edge',...P(A.edge_x-.04,A.corner_y+.4));
-if(A.leg_y!=null){let q=P(A.edge_x+.02,A.leg_y);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
+const A=s.plan.area,poly=(q,fill,stroke,w)=>{c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.closePath();if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke()}};
+if(A){if(A.table){poly(A.table,'rgba(200,150,90,0.12)','#b84',2);c.fillStyle='#b84';c.fillText(`table ${A.height.toFixed(3)} m (${A.sensed?'sensed':'nominal'})`,...P(A.table[3][0]+.03,A.table[3][1]))}
+poly(A.area,'rgba(255,255,255,0.08)','#ddd',1.5);c.fillStyle='#ddd';c.fillText('wipe area',...P(A.area[3][0]+.02,A.area[3][1]));
+(A.tags||[]).forEach(t=>{let h=A.tag_size/2,u=[A.inward[0]*h,A.inward[1]*h],v=[A.right[0]*h,A.right[1]*h],q=[[1,1],[1,-1],[-1,-1],[-1,1]].map(([i,j])=>[t[1]+i*u[0]+j*v[0],t[2]+i*u[1]+j*v[1]]);poly(q,'#eee','#000',1);c.fillStyle='#000';c.fillText(t[0],...P(t[1]-.012,t[2]+.012))});
+if(A.leg){let q=P(A.leg[0],A.leg[1]);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
 c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%3==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
 line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
 const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');

@@ -70,8 +70,8 @@ def auto_base_reference(trajectory, start_xy_yaw, side="right", window_s=3.0, le
 
 def path_reference(segments, start_xy_yaw):
     """reference(t) from an explicit base path: the trajectory document's 'base' list of segments (positions
-    relative to the base's start pose, heading held). For paths the hand-path reference can't express, such as
-    stepping in and out between wiping rows."""
+    and rotations about z relative to the base's start pose). For paths the hand-path reference can't express,
+    such as turning to face a table or stepping in and out between wiping rows."""
     from .trajectory import SegmentTrajectory
     origin = (np.zeros(3), np.eye(3))
     path = SegmentTrajectory({"hands": {"right": segments, "left": "hold"}}, {"right": origin, "left": origin})
@@ -79,7 +79,8 @@ def path_reference(segments, start_xy_yaw):
     c, s = np.cos(start[2]), np.sin(start[2])
 
     def reference(t):
-        p = path.sample(float(np.clip(t, 0., path.duration)))["right"].position[:2]
-        return np.r_[start[:2] + np.array([[c, -s], [s, c]]) @ p, start[2]]
+        sample = path.sample(float(np.clip(t, 0., path.duration)))["right"]
+        turn = np.arctan2(sample.rotation[1, 0], sample.rotation[0, 0])
+        return np.r_[start[:2] + np.array([[c, -s], [s, c]]) @ sample.position[:2], start[2] + turn]
 
     return reference

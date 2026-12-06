@@ -284,5 +284,27 @@ def test_wipe_area_plans_three_rows_far_first_within_the_limits():
         module.build(leg_right_m=0.40)
     with pytest.raises(ValueError, match="under"):
         module.build(depth_m=0.55)
-    with pytest.raises(ValueError, match="gap"):
+    with pytest.raises(ValueError, match="0.30 m"):
         module.build(gap_m=0.2)
+
+
+def test_wipe_area_plans_from_a_turned_table_description(tmp_path):
+    spec = importlib.util.spec_from_file_location("make_wipe_area", WORKSPACE / "scripts/make_wipe_area.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    table = yaml.safe_load((WORKSPACE / "configs/scenes/whiteboard.yaml").read_text())
+    table["table"]["pose_odometry_xyyaw"] = [1.15, -0.1, 0.14]
+    path = tmp_path / "table.yaml"
+    path.write_text(yaml.safe_dump(table))
+    gap, corner_right, yaw, height, view = module.table_geometry(path)
+    document = module.build(gap_m=gap, corner_right_m=corner_right, yaw_rad=yaw, table_view=view)
+    yaml.safe_dump(document)
+    reference = path_reference(document["base"], [0., 0., 0.])
+    inward, corner = np.array(document["area_view"]["inward"]), np.array(document["area_view"]["corner"])
+    for index, label in enumerate(("far", "middle", "near")):
+        start = next(s for s in document["stages"] if s[0].startswith(f"Wipe {label}"))[1]
+        base = reference(start + 5)
+        assert abs(base[2] - 0.14) < 1e-3
+        assert abs((corner - base[:2]) @ inward - 0.309 - document["plan"]["chassis_gaps"][index]) < 2e-3
+    assert module.coverage(document) > 0.9
+    assert len(view["tags"]) == 4 and abs(height - 0.76) < 1e-9

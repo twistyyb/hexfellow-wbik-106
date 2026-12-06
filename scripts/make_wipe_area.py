@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import yaml
+from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_wipe_side import ERASER, TEMPLATE, PITCH_DOWN_DEG, lift_for_table  # noqa: E402
@@ -27,26 +28,66 @@ PRE_GAP_M = .10                # slide sideways at least this far back, then go 
 APPROACH_M_S, STEP_M_S = .05, .04
 LEG_CLEARANCE_M = .05
 EXIT_GAP_M = .30
+MAX_TABLE_YAW_DEG = 15.
 
 
-def line(base, arm=(0., 0., 0.), duration=1., **extra):
-    """One move: the base by (forward, left), the hand by the same plus the arm's own (x, y, z)."""
+def turn_z(yaw, xy):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return np.array([c * xy[0] - s * xy[1], s * xy[0] + c * xy[1]])
+
+
+def line(base, arm=(0., 0., 0.), duration=1.):
+    """One move in table axes: the base by (forward, left), the hand by the same plus the arm's (x, y, z)."""
     x, y, ax, ay, az = (float(v) for v in (*base, *arm))
     duration = round(float(duration), 2)
-    hand = {'type': 'line', 'by': [round(x + ax, 5), round(y + ay, 5), round(az, 5)], 'duration': duration, **extra}
+    hand = {'type': 'line', 'by': [round(x + ax, 5), round(y + ay, 5), round(az, 5)], 'duration': duration}
     return hand, {'type': 'line', 'by': [round(x, 5), round(y, 5), 0.0], 'duration': duration}
+
+
+def rotated(segment, yaw):
+    """A table-axes segment in the odometry frame."""
+    segment = dict(segment)
+    for key in ('by', 'drift', 'toward'):
+        if key in segment:
+            xy = turn_z(yaw, segment[key][:2])
+            segment[key] = [round(float(xy[0]), 5), round(float(xy[1]), 5), segment[key][2]]
+    return segment
 
 
 def hold(duration):
     return {'type': 'hold', 'duration': duration}, {'type': 'hold', 'duration': duration}
 
 
+def table_geometry(path):
+    """(gap, corner_right, yaw, surface height, view) of a table description, from the robot at the odometry
+    origin facing +x. The area's close-left corner is the table description's near-left corner."""
+    document = yaml.safe_load(Path(path).read_text())
+    table = document['table']
+    x, y, yaw = table['pose_odometry_xyyaw']
+    depth, width = table['size_m']
+    centre = np.array([x, y])
+    n, t = turn_z(yaw, (1, 0)), turn_z(yaw, (0, 1))
+    corner = centre - n * depth / 2 + t * width / 2
+    at = lambda dx, dy: [round(float(v), 4) for v in centre + n * dx + t * dy]
+    view = dict(table=[at(-depth / 2, width / 2), at(-depth / 2, -width / 2), at(depth / 2, -width / 2),
+                       at(depth / 2, width / 2)],
+                tags=[[m['id'], *at(*m['center_table_m'])] for m in document.get('markers', {}).get('corners', [])],
+                tag_size=document.get('markers', {}).get('size_m', .1), height=table['surface_height_m'],
+                sensed=bool(document.get('sensed')))
+    return float(corner @ n) - FRONT_M, float(-(corner @ t)), float(yaw), float(table['surface_height_m']), view
+
+
 def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.012,
-          circle_s=3., max_under_m=.11, max_sideways_m=.36, pitch_deg=PITCH_DOWN_DEG):
+          circle_s=3., max_under_m=.11, max_sideways_m=.36, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
+          table_view=None):
     eraser = yaml.safe_load(ERASER.read_text())
     pad_depth, pad_width = eraser['pad_size_m']
-    if not gap_m >= .30:
-        raise ValueError('--gap must be at least 0.30 m: the arms swing up from hanging during the carry')
+    if not abs(math.degrees(yaw_rad)) <= MAX_TABLE_YAW_DEG:
+        raise ValueError(f'The table is turned {math.degrees(yaw_rad):.0f} deg: square the robot to it within '
+                         f'{MAX_TABLE_YAW_DEG:.0f} deg')
+    if not gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) >= .30 - 1e-9:
+        raise ValueError(f'The base front must start at least 0.30 m from the table (now {gap_m:.2f} m): the arms '
+                         'swing up from hanging during the carry')
     if not .02 <= radius_m <= .10:
         raise ValueError('--radius must be 0.02 to 0.10 m')
     reach = radius_m + pad_depth / 2
@@ -85,11 +126,24 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
             stages.append([label, round(t, 2), round(t + length, 2)])
         t += length
 
-    position = np.array([forward(PRE_GAP_M), left(base_u(left_u))])
-    arm_x = GRASP_AHEAD_M - radius_m - CARRY_POSE[0]                      # circles start on their near side
-    add('Approach: slide in line, turn wrist', hold(1.),
-        line(position, (arm_x, 0., -(DROP_M - HOVER_M)), max(8., np.linalg.norm(position) / APPROACH_M_S),
-             rotate=tilt))
+    position = np.array([forward(PRE_GAP_M), left(base_u(left_u))])    # table axes, from the start
+    arm_x = GRASP_AHEAD_M - radius_m - CARRY_POSE[0]                     # circles start on their near side
+    # One motion: drive (and turn) to face the table while the wrist turns and the arm comes partway down.
+    shift = turn_z(yaw_rad, position)
+    carried = turn_z(yaw_rad, CARRY_POSE) - CARRY_POSE + turn_z(yaw_rad, (arm_x, 0.))
+    rotation = Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)
+    vector = rotation.as_rotvec()
+    duration = round(float(max(8., np.linalg.norm(position) / APPROACH_M_S, abs(math.degrees(yaw_rad)) / 4.)), 2)
+    hand = {'type': 'line', 'by': [round(float(shift[0] + carried[0]), 5), round(float(shift[1] + carried[1]), 5),
+                                   round(-(DROP_M - HOVER_M), 5)],
+            'rotate': {'axis': [round(float(v), 6) for v in vector / np.linalg.norm(vector)],
+                       'angle_deg': round(float(np.degrees(np.linalg.norm(vector))), 4)},
+            'duration': duration}
+    body = {'type': 'line', 'by': [round(float(shift[0]), 5), round(float(shift[1]), 5), 0.0], 'duration': duration}
+    if abs(yaw_rad) > 1e-6:
+        body['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(yaw_rad), 4)}
+    add('Approach: drive to face the table, turn wrist', hold(1.), (hand, body))
+    first_move = len(moves)
     into = forward(gaps[0]) - position[0]
     add(f'Go straight in, {-gaps[0] * 100:.0f} cm under the edge', line((into, 0.), duration=max(3., abs(into) / APPROACH_M_S)),
         hold(2.), line((0., 0.), (0., 0., -HOVER_M), 2.5), hold(.5))
@@ -109,18 +163,25 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     add('Lift off and back away', hold(1.), line((0., 0.), (0., 0., .08), 2.),
         line((back, 0.), duration=max(4., abs(back) / APPROACH_M_S)), hold(2.))
 
+    moves[first_move:] = [(rotated(h, yaw_rad), rotated(b, yaw_rad)) for h, b in moves[first_move:]]
+
     template = yaml.safe_load(TEMPLATE.read_text())
     options = {k: v for k, v in template['options'].items() if not k.startswith('base_reference')}
     options.update(base_reference_cost=1000, base_reference_yaw_cost=500)
-    edge_x, corner_y = gap_m + FRONT_M, -corner_right_m
+    n, r = turn_z(yaw_rad, (1, 0)), turn_z(yaw_rad, (0, -1))
+    corner = n * (gap_m + FRONT_M) + r * corner_right_m
+    at = lambda u, v: [round(float(c), 4) for c in corner + r * u + n * v]
+    view = dict(table_view or {}, area=[at(0, 0), at(width_m, 0), at(width_m, depth_m), at(0, depth_m)],
+                corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
+                width=width_m, depth=depth_m, leg=None if leg_right_m is None else at(leg_right_m, .02))
     return dict(name=f'wipe_area_{width_m:.2f}x{depth_m:.2f}', frame='start',
                 hands={'right': [hand for hand, _ in moves], 'left': 'hold'}, base=[base for _, base in moves],
-                options=options, stages=stages,
-                area_view=dict(edge_x=round(edge_x, 4), corner_y=round(corner_y, 4), width=width_m, depth=depth_m,
-                               leg_y=None if leg_right_m is None else round(corner_y - leg_right_m, 4)),
+                options=options, stages=stages, area_view=view,
                 plan=dict(row_centres_v=[round(v, 4) for v in rows_v], chassis_gaps=[round(g, 4) for g in gaps],
                           sideways_travel=round(travel, 4), chassis_rightmost_u=round(rightmost_chassis, 4),
-                          chassis_leftmost_u=round(base_u(left_u) - CHASSIS_HALF_WIDTH_M, 4)))
+                          chassis_leftmost_u=round(base_u(left_u) - CHASSIS_HALF_WIDTH_M, 4),
+                          start_gap=round(gap_m, 4), start_corner_right=round(corner_right_m, 4),
+                          table_yaw_deg=round(math.degrees(yaw_rad), 2)))
 
 
 def coverage(document):
@@ -136,8 +197,8 @@ def coverage(document):
     for label, a, b in document['stages']:
         if label.startswith('Wipe'):
             for time in np.arange(a, b, .05):
-                p = trajectory.sample(time)['right'].position
-                hu, hv = view['corner_y'] - p[1], p[0] - view['edge_x']
+                p = trajectory.sample(time)['right'].position[:2] - view['corner']
+                hu, hv = p @ view['right'], p @ view['inward']
                 covered |= (np.abs(u - hu)[:, None] <= pad_width / 2) & (np.abs(v - hv)[None, :] <= pad_depth / 2)
     return float(covered.mean())
 
@@ -148,10 +209,18 @@ def main():
                           ('creep', .012), ('circle-time', 3.), ('max-under', .11)):
         parser.add_argument(f'--{name}', type=float, default=default)
     parser.add_argument('--leg-right', type=float, help='right leg inner face, m right of the corner')
+    parser.add_argument('--table-file', help='sensed or nominal table description: sets --gap, --corner-right and the '
+                                             'table yaw, and draws the table and tags')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
-    document = build(args.width, args.depth, args.gap, args.corner_right, args.leg_right, args.radius, args.creep,
-                     args.circle_time, args.max_under)
+    gap, corner_right, yaw, view = args.gap, args.corner_right, 0., None
+    if args.table_file:
+        gap, corner_right, yaw, height, view = table_geometry(args.table_file)
+        print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
+              f'{height:.3f} m, near edge {gap:.2f} m ahead of the base front, corner {-corner_right:+.2f} m left, '
+              f'turned {math.degrees(yaw):+.1f} deg')
+    document = build(args.width, args.depth, gap, corner_right, args.leg_right, args.radius, args.creep,
+                     args.circle_time, args.max_under, yaw_rad=yaw, table_view=view)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"area {args.width:.2f} x {args.depth:.2f} m, rows far/middle/near at {p['row_centres_v']} m in; chassis "
