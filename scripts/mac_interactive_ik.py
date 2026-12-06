@@ -541,7 +541,9 @@ def load_playback(loop, source, table=None, baseline=None, baseline_settings=Non
     elif options.base_reference:
         from hexfellow_deploy.trajectory.base_reference import auto_base_reference
         reference = auto_base_reference(trajectory, base, window_s=options.base_reference_window_s,
-                                        lead_s=options.base_reference_lead_s, keepout=keepout)
+                                        lead_s=options.base_reference_lead_s, keepout=keepout,
+                                        sideways_only=options.base_reference_sideways_only,
+                                        sideways_from_s=options.base_reference_sideways_from_s)
     name = document.get('name') or (Path(source).stem if not isinstance(source, dict) else 'trajectory')
     return TrajectoryPlayback(loop, trajectory, options, reference, name)
 

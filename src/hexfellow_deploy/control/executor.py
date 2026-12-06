@@ -26,6 +26,9 @@ def inactive_absent_grippers(grippers, measured):
 
 
 class PoseExecutor:
+    whole_body = False
+    trajectory = None
+
     def __init__(self, kinematics, dt=.02, *, controller_config=DEFAULT_CONFIG, base_motion=None,
                  runtime_effort_limits_nm=None, runtime_velocity_bounds=None):
         self.kinematics = kinematics
@@ -58,10 +61,23 @@ class PoseExecutor:
         self._base_reference = np.zeros(3)
         self.manual_base_command = None
         self.manual_base_ready = False
+        self.trajectory = None
+
+    def start_trajectory(self, source, table=None):
+        """Play a trajectory YAML (whole-body only); it starts from the current reference on the next tick."""
+        if not self.whole_body:
+            raise ValueError('Trajectories in the runtime need the whole-body profile (configs/hardware/wbik_robot)')
+        from .trajectory_mode import TrajectoryRun
+        self.trajectory = TrajectoryRun(self.ik, source, table)
 
     def start_carry(self, preset, measured):
         from .startup_pose import CarryStartup
         self.hold(measured)
+        if self.whole_body:
+            # The arms reach the carry pose alone; keep the whole-body IK from driving the base to help
+            # (on the robot it lurched to 0.35 m/s and tripped the overspeed check).
+            self.ik.set_base_reference(self.ik.base_estimate_pose(), position_cost=5000., yaw_cost=2500.)
+            self.ik.set_base_damping(1000., 500.)
         self.startup = CarryStartup(self.ik, preset, measured)
 
     def refuse_in_whole_body(self, what):
@@ -134,6 +150,7 @@ class PoseExecutor:
         # Resetting to measured q here would bypass its acceleration/jerk limits.
         self.ik.hold()
         self.target = None
+        self.trajectory = None
         self.needs_observation = False
         self.navigation = None
         self.requires_base = False
@@ -208,6 +225,12 @@ class PoseExecutor:
 
     def _tick(self, measured):
         validate_sensor_packet(measured)
+        trajectory_time = None
+        if self.trajectory is not None and self.startup is not None and self.startup.complete:
+            self.startup = None   # the carry pose is reached; the trajectory starts from it
+        clock = self.ik.control_clock or (lambda: measured['timestamp_s'])
+        if self.trajectory is not None and self.startup is None and self.trajectory.started_s is not None:
+            trajectory_time = self.trajectory.step(clock())
         if self.whole_body:
             positions, base, ik_diagnostic = self.ik.step(measured)
         else:
@@ -218,6 +241,16 @@ class PoseExecutor:
                       "ik_status": ik_diagnostic.status}
         if self.startup is not None:
             diagnostic.update(self.startup.update(measured))
+            if self.trajectory is not None:
+                diagnostic['trajectory'] = dict(self.trajectory.report(), time_s=None)
+            return command, diagnostic
+        if self.trajectory is not None:
+            if self.trajectory.started_s is None:
+                # Building takes tens of ms: do it after this tick's solve, so the next tick reads fresh
+                # feedback (on the robot a build before the solve aged the feedback past its limit).
+                self.trajectory.start(clock())
+                trajectory_time = 0.
+            diagnostic.update(mode='trajectory', trajectory=dict(self.trajectory.report(), time_s=trajectory_time))
             return command, diagnostic
         if self.manual_base_command is not None:
             velocity, expires = self.manual_base_command

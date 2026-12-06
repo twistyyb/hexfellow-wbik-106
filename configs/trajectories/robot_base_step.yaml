@@ -1,0 +1,16 @@
+# First base move on the robot: the right hand slides 0.4 m straight forward at 2.5 cm/s, beyond what the
+# arm reaches comfortably, so the whole-body IK drives the base forward to carry it; then it comes back.
+# The left hand holds still relative to the base. Positions are relative to the hand's start, odometry
+# frame (x forward, y left, z up). Run with configs/hardware/wbik_robot; see docs/ROBOT_DAY.md.
+name: robot_base_step
+frame: start
+hands:
+  right:
+    - {type: hold, duration: 3.0}
+    - {type: line, by: [0.4, 0.0, 0.0], duration: 16.0}
+    - {type: hold, duration: 3.0}
+    - {type: line, to: [0.0, 0.0, 0.0], duration: 16.0}
+    - {type: hold, duration: 3.0}
+  left: hold
+options:
+  idle_arm: hold_in_base

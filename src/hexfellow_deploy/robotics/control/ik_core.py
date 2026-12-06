@@ -967,7 +967,9 @@ class PinkIKCore:
         # stays LIFT_REFERENCE_TOP_RESERVE_M lower so position-servo overshoot at the top
         # cannot trip that check. Only planning is tightened; no check is relaxed.
         self._lift_measured_upper = float(self.model.upperPositionLimit[3])
-        if config.mit_servo is not None and base_mode == "planar":
+        self._lift_locked = LIFT_JOINT in locked_joint_names
+        # A locked lift holds its startup reference exactly (the actuator checks it), so no reserve.
+        if config.mit_servo is not None and base_mode == "planar" and LIFT_JOINT not in locked_joint_names:
             self.model.upperPositionLimit[3] -= LIFT_REFERENCE_TOP_RESERVE_M
             if self.model.lowerPositionLimit[3] >= self.model.upperPositionLimit[3]:
                 raise ValueError("lift reference reserve eliminates the lift interval")
@@ -3255,7 +3257,9 @@ class PinkIKCore:
                                  else reserve)
                 measured_upper = (self.model.upperPositionLimit[self._base_dofs] if self._normal_lift_upper is not None
                                   else self._lift_measured_upper)
-                if feedback_policy != THETA_RECORD_ONLY and not (
+                # A locked lift is never commanded (the actuator holds and checks it), so its reading at
+                # the top of travel must not stop the arms and base.
+                if feedback_policy != THETA_RECORD_ONLY and not self._lift_locked and not (
                         self.model.lowerPositionLimit[self._base_dofs] + reserve <= measured_q[self._base_dofs]
                         <= measured_upper - upper_reserve):
                     raise ValueError("Theta uncertainty reaches position boundary")
