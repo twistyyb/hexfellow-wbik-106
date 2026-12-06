@@ -6,7 +6,7 @@
 # Place the robot square to the table, front --gap back from the edge (default 0.30, the minimum), with its
 # centre line on the whiteboard's close-left corner (or --corner-right m left of it).
 # Options (scripts/make_wipe_area.py): --width 0.5 --depth 0.5 --gap 0.30 --corner-right 0 --leg-right <m>
-#   --radius 0.08 --creep 0.012 --circle-time 3 --max-under 0.11
+#   --radius 0.08 --creep 0.012 --circle-time 4.5 --max-under 0.11
 #
 # Table from the head camera (Eva's ZED sensing) instead of placing by hand:
 #   scripts/wipe_area.sh robot --sense --sense-lift <lift the robot reports now> [--leg-right m]

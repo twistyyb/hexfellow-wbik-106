@@ -59,6 +59,8 @@ if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"
   echo "Robot run: $trajectory for up to $duration s on $HEXFELLOW_NET_INTERFACE. E-stop person ready, area clear."
+  busy=$(ps -eo pcpu=,user=,args= --sort=-pcpu | awk '$1 > 30 && !/awk|ps -eo|run_panel/' | head -n 5 | cut -c1-110)
+  [ -z "$busy" ] || printf 'WARNING: other programs are using the CPU; late commands can fault the robot. Stop them first:\n%s\n' "$busy"
   [ ${#lift[@]} -eq 0 ] || echo "The lift first moves to ${lift[1]} m with the arms hanging: keep the hands clear of the table."
   read -r -p "Type GO to start: " answer
   [ "$answer" = GO ] || { echo "Not started."; exit 1; }

@@ -78,7 +78,7 @@ def table_geometry(path):
 
 
 def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.012,
-          circle_s=3., max_under_m=.11, max_sideways_m=.36, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
+          circle_s=4.5, max_under_m=.11, max_sideways_m=.36, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
           table_view=None):
     eraser = yaml.safe_load(ERASER.read_text())
     pad_depth, pad_width = eraser['pad_size_m']
@@ -206,7 +206,7 @@ def coverage(document):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name, default in (('width', .5), ('depth', .5), ('gap', .30), ('corner-right', 0.), ('radius', .08),
-                          ('creep', .012), ('circle-time', 3.), ('max-under', .11)):
+                          ('creep', .012), ('circle-time', 4.5), ('max-under', .11)):
         parser.add_argument(f'--{name}', type=float, default=default)
     parser.add_argument('--leg-right', type=float, help='right leg inner face, m right of the corner')
     parser.add_argument('--table-file', help='sensed or nominal table description: sets --gap, --corner-right and the '
