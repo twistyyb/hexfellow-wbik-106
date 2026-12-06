@@ -4,6 +4,8 @@ pad_offset_from_grasp_xy_m: [0.0, 0.0]   # pad centre from the grasp point; unkn
 # Calibrated on the robot on 2026-12-05: lift 0.365 m on the lab table rubbed the ink off.
 # table_height_m is a tape measurement; when the ArUco tags measure this same table, put that reading
 # here so the camera's own height error cancels.
+# In that run (145605) the grasp point measured 0.847 m above the floor (commanded 0.839), 9.7 cm above the
+# table tape height; the arm sits about 8 mm above its command.
 contact:
   lift_m: 0.365
   table_height_m: 0.75
