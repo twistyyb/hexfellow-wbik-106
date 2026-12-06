@@ -109,7 +109,7 @@ class RunWatcher:
 
     def reset(self, key, trajectory, lift):
         self.key, self.offset, self.rows, self.last = key, 0, 0, None
-        self.trail, self.hand_trail, self.hand_speed, self.previous_hand = [], [], None, None
+        self.trail, self.hand_trail, self.hand_speed, self.previous_hand, self.wiped = [], [], None, None, False
         self.plan, self.plan_error, self.document = None, None, None
         if trajectory and Path(trajectory).exists():
             self.document = yaml.safe_load(Path(trajectory).read_text())
@@ -177,6 +177,7 @@ class RunWatcher:
         row = self.last or {}
         diagnostic = row.get('diagnostic', {})
         progress = diagnostic.get('trajectory') or {}
+        self.wiped = self.wiped or bool(progress.get('finished'))
         t, duration = progress.get('time_s'), progress.get('duration_s')
         steps = stages_for(self.document) if self.document else []
         stages = [dict(label=l) for l in PREFIX] + [dict(label=l, start_s=a, end_s=b) for l, a, b in steps] + \
@@ -187,7 +188,7 @@ class RunWatcher:
         elif self.rows == 0:
             current = 3 if 'Startup lift complete' in log else 2 if 'Startup lift: positioning' in log else 0
         elif t is None or diagnostic.get('mode', '').startswith('startup'):
-            current = 3
+            current = len(stages) - 1 if self.wiped else 3
         elif progress.get('finished'):
             current = len(stages) - 1
         else:

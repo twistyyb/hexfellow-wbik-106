@@ -38,10 +38,11 @@ import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
 hands = document.get('hands', {})
 lengths = [sum(s['duration'] for s in v) for v in hands.values() if isinstance(v, list)]
-print(int(max(lengths) + 25) if lengths else 600)   # 25 s covers the carry startup
+print(int(max(lengths) + (45 if document.get('park') else 25)) if lengths else 600)   # carry (and park) startup
 EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp
+if [ -z "$sense" ] && grep -q '^no_carry: true' "$trajectory"; then name=${mode}_park_$stamp; carry=(--no-carry); else carry=(); fi
 mkdir -p runs
 wait=()
 if [ -n "$sense" ]; then
@@ -69,7 +70,7 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 $url/watched)"
   (xdg-open $url >/dev/null 2>&1 &)
 fi
 common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"} ${wait[@]+"${wait[@]}"}
-        --set deployment_config="$deployment" --set timing.control_period_s=0.01)
+        ${carry[@]+"${carry[@]}"} --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"
@@ -83,6 +84,11 @@ if [ "$mode" = robot ]; then
   common+=(--execute --confirm-onsite-ready)
 fi
 echo "Run folder: runs/$name   log: runs/$name.log"
+if [ "$mode" = robot ]; then
+  # Head camera video into runs/$name/head.mp4: starts once the camera is free, at low priority, stops with the run.
+  .venv/bin/python scripts/record_head.py > "runs/record_$stamp.log" 2>&1 < /dev/null &
+  recorder=$!
+fi
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
   .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} -- ${PLAN_ARGS:-} &
@@ -92,5 +98,9 @@ if [ -n "$sense" ]; then
   grep -E '"fault"|"status"' "runs/$name.log" | tail -n 1 | cut -c1-300
 else
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" 2>&1 | tee "runs/$name.log"
+fi
+if [ -n "${recorder:-}" ]; then
+  sleep 2; kill "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true
+  tail -n 1 "runs/record_$stamp.log"
 fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"

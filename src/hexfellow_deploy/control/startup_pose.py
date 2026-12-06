@@ -13,10 +13,13 @@ DEFAULT_STARTUP_POSE = PROJECT_ROOT / 'configs/hardware/keyboard_carry_ik.yaml'
 
 class CarryStartup:
     """Temporary elbow constraints; preserve MIT reference and braking history."""
-    def __init__(self, ik, preset, measured):
+    def __init__(self, ik, preset, measured, base_pose=(0., 0., 0.)):
         from pink.tasks import FrameTask
         self.ik = ik
         self.preset = copy.deepcopy(preset)
+        # Poses are robot-relative; whole-body targets are in the odometry frame, where the base is at base_pose.
+        self.base_xy = np.array([base_pose[0], base_pose[1], 0.])
+        self.base_turn = Rotation.from_euler('z', base_pose[2])
         # Preserve the carrying arm geometry at the session's fixed lift height.
         # Shift both TCP and elbow frames; never alter policy-selected targets.
         lift = float(measured['joint_positions'][LIFT])
@@ -50,12 +53,15 @@ class CarryStartup:
         targets = {}
         for side, poses in stage.items():
             tcp, elbow = poses['tcp'], poses['elbow']
-            targets[side] = (np.array(tcp['position_m']),
-                            Rotation.from_quat(tcp['quaternion_xyzw']).as_matrix())
-            self.tasks[side].set_target(self.ik.pin.SE3(
-                Rotation.from_quat(elbow['quaternion_xyzw']).as_matrix(),
-                np.array(elbow['position_m'])))
+            position, turn = self.placed(tcp)
+            targets[side] = (position, turn)
+            position, turn = self.placed(elbow)
+            self.tasks[side].set_target(self.ik.pin.SE3(turn, position))
         self.ik.track(targets)
+
+    def placed(self, pose):
+        return (self.base_turn.apply(pose['position_m']) + self.base_xy,
+                (self.base_turn * Rotation.from_quat(pose['quaternion_xyzw'])).as_matrix())
 
     def errors(self, measured, stage):
         ik = self.ik
@@ -119,6 +125,12 @@ class CarryStartup:
                     mode='startup_complete' if self.complete else 'startup_carry',
                     startup_stage=self.stage + 1, startup_stages=len(self.preset['stages']),
                     startup_elapsed_s=now-self.started, startup_errors=errors)
+
+
+def park_preset():
+    """The carry startup backwards: from the forward carry pose down to forearms hanging at the sides."""
+    preset = load_ik_pose(DEFAULT_STARTUP_POSE)
+    return dict(preset, stages=[preset['stages'][1], preset['stages'][0]])
 
 
 def prepare_carry(robot, tick=None, *, stop=None, progress=None):

@@ -28,6 +28,7 @@ PRE_GAP_M = .10                # slide sideways at least this far back, then go 
 APPROACH_M_S, STEP_M_S = .05, .04
 LEG_CLEARANCE_M = .05
 EXIT_GAP_M = .30
+OUT_LIFT_M, FAR_LIFT_M = .002, .001    # the pad digs in on the outsweep and at far reach (run 180911: 2.3, 1.4 mm)
 MAX_TABLE_YAW_DEG = 15.
 LAB_TABLE_LEG_RIGHT_M = .86    # from the film's close-left corner, measured by hand on 2026-12-05
 LAB_AREA_RIGHT_M = .06         # the wipe area starts this far right of the film's close-left corner
@@ -49,7 +50,7 @@ def line(base, arm=(0., 0., 0.), duration=1.):
 def rotated(segment, yaw):
     """A table-axes segment in the odometry frame."""
     segment = dict(segment)
-    for key in ('by', 'drift', 'toward'):
+    for key in ('by', 'drift', 'toward', 'normal'):
         if key in segment:
             xy = turn_z(yaw, segment[key][:2])
             segment[key] = [round(float(xy[0]), 5), round(float(xy[1]), 5), segment[key][2]]
@@ -83,9 +84,9 @@ def table_geometry(path, yaw_correct_rad=0.):
     return float(corner @ n) - FRONT_M, float(-(corner @ t)), float(yaw), float(table['surface_height_m']), view
 
 
-def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.012,
-          circle_s=4.5, max_under_m=.11, max_sideways_m=.36, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
-          table_view=None):
+def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
+          circle_s=4.5, max_under_m=.11, max_sideways_m=.50, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
+          table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M):
     eraser = yaml.safe_load(ERASER.read_text())
     pad_depth, pad_width = eraser['pad_size_m']
     if not abs(math.degrees(yaw_rad)) <= MAX_TABLE_YAW_DEG:
@@ -153,15 +154,18 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     first_move = len(moves)
     into = forward(gaps[0]) - position[0]
     add(f'Go straight in, {-gaps[0] * 100:.0f} cm under the edge', line((into, 0.), duration=max(3., abs(into) / APPROACH_M_S)),
-        hold(2.), line((0., 0.), (0., 0., -HOVER_M), 2.5), hold(.5))
+        hold(2.), line((0., 0.), (0., 0., -HOVER_M - far_lift_m), 2.5), hold(.5))
     u = left_u
     for index, (name, gap) in enumerate(zip(('far', 'middle', 'near'), gaps)):
         target = right_u if index % 2 == 0 else left_u
         drift = [0.0, round(float(-(target - u)), 5), 0.0]
         circle = dict(type='circle', normal=[0, 0, 1], toward=[1, 0, 0], turns=turns, ramp=1.5,
                       duration=round(turns * circle_s, 2), drift=drift)
+        # A slightly tilted circle: higher on the outsweep (its right half) and at far reach.
+        far, out = far_lift_m / radius_m, out_lift_m / radius_m
+        tilted = dict(circle, normal=[round(-far, 6), round(out, 6), 1], toward=[1, 0, round(far, 6)])
         add(f'Wipe {name} row ({"rightward" if target > u else "leftward"})',
-            (dict(circle, radius=radius_m), dict(circle, radius=1e-6)))
+            (dict(tilted, radius=radius_m), dict(circle, radius=1e-6)))
         u = target
         if index < 2:
             step = gap - gaps[index + 1]                                   # negative: backing out
@@ -171,6 +175,18 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
         line((back, 0.), duration=max(4., abs(back) / APPROACH_M_S)), hold(2.))
 
     moves[first_move:] = [(rotated(h, yaw_rad), rotated(b, yaw_rad)) for h, b in moves[first_move:]]
+
+    end = sum((np.array(b['by'][:2]) for _, b in moves if 'by' in b), np.zeros(2)) + sum(
+        (np.array(b['drift'][:2]) for _, b in moves if 'drift' in b), np.zeros(2))
+    inverse = (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv().as_rotvec()
+    duration = round(float(max(8., np.linalg.norm(end) / APPROACH_M_S)), 2)
+    hand = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': duration,
+            'rotate': {'axis': [round(float(v), 6) for v in inverse / np.linalg.norm(inverse)],
+                       'angle_deg': round(float(np.degrees(np.linalg.norm(inverse))), 4)}}
+    body = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': duration}
+    if abs(yaw_rad) > 1e-6:
+        body['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(-math.degrees(yaw_rad), 4)}
+    add('Return to the start, then arms down', (hand, body), hold(1.))
 
     template = yaml.safe_load(TEMPLATE.read_text())
     options = {k: v for k, v in template['options'].items() if not k.startswith('base_reference')}
@@ -183,7 +199,7 @@ def build(width_m=.5, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
                 width=width_m, depth=depth_m, leg=None if leg_right_m is None else at(leg_right_m, .02))
     return dict(name=f'wipe_area_{width_m:.2f}x{depth_m:.2f}', frame='start',
                 hands={'right': [hand for hand, _ in moves], 'left': 'hold'}, base=[base for _, base in moves],
-                options=options, stages=stages, area_view=view,
+                options=options, stages=stages, area_view=view, park=True,
                 plan=dict(row_centres_v=[round(v, 4) for v in rows_v], chassis_gaps=[round(g, 4) for g in gaps],
                           sideways_travel=round(travel, 4), chassis_rightmost_u=round(rightmost_chassis, 4),
                           chassis_leftmost_u=round(base_u(left_u) - CHASSIS_HALF_WIDTH_M, 4),
@@ -212,8 +228,9 @@ def coverage(document):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name, default in (('width', .5), ('depth', .5), ('gap', .30), ('corner-right', 0.), ('radius', .08),
-                          ('creep', .012), ('circle-time', 4.5), ('max-under', .11)):
+    for name, default in (('width', .7), ('depth', .5), ('gap', .30), ('corner-right', 0.), ('radius', .08),
+                          ('creep', .03), ('circle-time', 4.5), ('max-under', .11), ('pitch', PITCH_DOWN_DEG),
+                          ('out-lift', OUT_LIFT_M), ('far-lift', FAR_LIFT_M)):
         parser.add_argument(f'--{name}', type=float, default=default)
     parser.add_argument('--leg-right', type=float, default=LAB_TABLE_LEG_RIGHT_M,
                         help='right leg inner face, m right of the corner (default: the lab table)')
@@ -236,7 +253,8 @@ def main():
     corner_right += args.area_right
     leg_right = None if args.leg_right is None else args.leg_right - args.area_right   # from the area corner
     document = build(args.width, args.depth, gap, corner_right, leg_right, args.radius, args.creep,
-                     args.circle_time, args.max_under, yaw_rad=yaw, table_view=view)
+                     args.circle_time, args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=view,
+                     out_lift_m=args.out_lift, far_lift_m=args.far_lift)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"area {args.width:.2f} x {args.depth:.2f} m, rows far/middle/near at {p['row_centres_v']} m in; chassis "

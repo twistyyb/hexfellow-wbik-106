@@ -5,8 +5,9 @@
 #
 # Place the robot square to the table, front --gap back from the edge (default 0.30, the minimum), with its
 # centre line on the whiteboard's close-left corner (or --corner-right m left of it).
-# Options (scripts/make_wipe_area.py): --width 0.5 --depth 0.5 --gap 0.30 --corner-right 0 --leg-right <m>
-#   --radius 0.08 --creep 0.012 --circle-time 4.5 --max-under 0.11
+# Options (scripts/make_wipe_area.py): --width 0.7 --depth 0.5 --gap 0.30 --corner-right 0 --leg-right <m>
+#   --radius 0.08 --creep 0.03 --circle-time 4.5 --max-under 0.11 --pitch 51
+#   --out-lift 0.002 --far-lift 0.001: hand raised by +/- this on the outsweep/return and far/near side
 #
 # Table from the head camera instead of placing by hand:
 #   --area-right 0.06 (default): the area's left edge sits this far right of the film's close-left corner
@@ -23,7 +24,7 @@ while [ $# -gt 0 ]; do
     --sense) sense=1; shift; continue ;;
     --table-file) file_table=$2 ;;
     --lift) lift=$2 ;; --table-height) table=$2 ;; --press) press=$2 ;;
-    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw|--yaw-correct|--area-right) plan+=("$1" "$2") ;;
+    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw|--yaw-correct|--area-right|--pitch|--out-lift|--far-lift) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2

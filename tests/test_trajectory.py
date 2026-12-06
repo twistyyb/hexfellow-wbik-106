@@ -273,7 +273,9 @@ def test_wipe_area_plans_three_rows_far_first_within_the_limits():
     document = module.build()
     plan = document["plan"]
     assert plan["chassis_gaps"][0] >= -0.11 and plan["chassis_gaps"][0] < plan["chassis_gaps"][1] < plan["chassis_gaps"][2]
-    assert plan["sideways_travel"] <= 0.36
+    assert plan["sideways_travel"] <= 0.50 and document["park"]
+    end = path_reference(document["base"], [0., 0., 0.])(sum(s["duration"] for s in document["base"]))
+    assert np.allclose(end, 0., atol=1e-3)
     labels = [label for label, _, _ in document["stages"]]
     assert [l.split()[1] for l in labels if l.startswith("Wipe")] == ["far", "middle", "near"]
     reference = path_reference(document["base"], [0., 0., 0.])

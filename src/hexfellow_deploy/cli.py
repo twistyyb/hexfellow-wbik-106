@@ -10,7 +10,7 @@ import uuid
 
 
 def build(config_path, overrides=(), *, prompt=None, camera=True, execute_authorized=False, respect_policy_limits=False,
-          interactive_ik=False, agent_component=None, trajectory=None, startup_lift_m=None, await_trajectory=False):
+          interactive_ik=False, agent_component=None, trajectory=None, startup_lift_m=None, await_trajectory=False, carry=True):
     from hydra.utils import instantiate
     from omegaconf import OmegaConf
     from .manager import InterfaceManager
@@ -40,6 +40,8 @@ def build(config_path, overrides=(), *, prompt=None, camera=True, execute_author
         from .startup_lift import validate_target
         config.interface.backend.startup_lift_m = validate_target(startup_lift_m)
         config.interface.control.trajectory = str(trajectory)
+        if not carry:   # the trajectory starts from the arms as they are, e.g. parking from a stopped wipe
+            config.interface.control.startup_carry = False
         if await_trajectory:   # hold after the lift; the carry starts when the plan file appears
             config.interface.control.startup_carry = False
             config.interface.control.await_trajectory = True
@@ -194,6 +196,8 @@ def main():
     parser.add_argument('--no-camera', action='store_true', help='Controller-only simulation diagnostic')
     parser.add_argument('--interactive-ik', action='store_true', help='Mouse-drag TCP viewer; hardware requires explicit execution and local configuration')
     parser.add_argument('--trajectory', help='Play this trajectory YAML through the whole-body IK (base-enabled deployment, e.g. configs/hardware/wbik_robot), then hold')
+    parser.add_argument('--no-carry', action='store_true',
+                        help='With --trajectory: skip the carry startup and start from the arms as they are')
     parser.add_argument('--await-trajectory', action='store_true',
                         help='With --trajectory: hold after the lift until that file appears (planned during the run)')
     parser.add_argument('--startup-lift-m', type=float,
@@ -280,7 +284,7 @@ def main():
                                     respect_policy_limits=args.respect_policy_limits, interactive_ik=args.interactive_ik,
                                     agent_component=plugin.AGENT_COMPONENT if plugin else None,
                                     trajectory=args.trajectory, startup_lift_m=args.startup_lift_m,
-                                    await_trajectory=args.await_trajectory)
+                                    await_trajectory=args.await_trajectory, carry=not args.no_carry)
     if task and config.interface.backend.backend != 'simulation':
         raise ValueError('Catalog tasks require the simulation backend')
     duration_source = 'duration_s' if args.duration_s is not None else None
