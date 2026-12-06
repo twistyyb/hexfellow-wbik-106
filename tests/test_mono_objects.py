@@ -53,3 +53,16 @@ def test_box_partly_behind_the_robot_is_withheld():
     ignore[:, int(u):] = True
     assert len(mono_objects.detect_boxes(image, K, R, t, TABLE_SIZE, .05)) == 1
     assert mono_objects.detect_boxes(image, K, R, t, TABLE_SIZE, .05, ignore_px=ignore) == []
+
+
+def test_green_band_of_a_bottle_gives_its_centre_and_not_its_cap():
+    R, t = camera()
+    image = scene(R, t)
+    for (bottom, top), half, colour in (((.02, .16), .0325, (115, 178, 51)), ((.197, .215), .015, (153, 230, 25))):
+        hull = mono_objects.box_silhouette((.05, .2), (2 * half, 2 * half), 0., top, K, R, t, bottom)
+        cv2.fillPoly(image, [np.round(hull).astype(np.int32)], colour)
+    params = mono_objects.MonoParameters(foreground_hsv=mono_objects.GREEN_HSV, max_side_m=.2,
+                                         plane_step_m=.02)
+    boxes = mono_objects.detect_boxes(image, K, R, t, TABLE_SIZE, .15, params=params, bottom_m=.03)
+    assert len(boxes) == 1
+    assert np.linalg.norm(np.asarray(boxes[0]['centre_table'][:2]) - (.05, .2)) < .006
