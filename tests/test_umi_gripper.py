@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import time
+from pathlib import Path
 
 from hexfellow_deploy.umi_gripper import config, driver, facts, loadcells, pair, sim_board
 
@@ -44,3 +46,31 @@ def test_pair_grips_an_object_on_the_software_board_and_releases(tmp_path):
         for b in boards:
             b.close()
     assert all(g.release_result for g in grips)
+
+
+def test_watch_sends_nothing_and_follows_a_hand_moved_finger():
+    spec = importlib.util.spec_from_file_location("umi_watch", Path(__file__).parents[1] / "scripts/umi_watch.py")
+    umi_watch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(umi_watch)
+    f = facts.by_name("003L")
+    board = sim_board.SimBoard(sim_board.SimWorld(), f, start_opening=15.0, noise_steps=0, invalid_p=0.0)
+    heard = []
+    serve = board.servo_packet
+    board.servo_packet = lambda pkt: heard.append(pkt) or serve(pkt)
+    before = {sid: (s.torque, s.goal) for sid, s in board.servos.items()}
+    w = umi_watch.Watch(f, sim_board.SimTransport(board))
+    try:
+        time.sleep(0.3)
+        L0, R0 = w.fingers()
+        w.line()
+        with board.lock:
+            board.servos[1].pos -= 10.0 / (360 / 4096)
+        time.sleep(0.1)
+        L1, R1 = w.fingers()
+        assert abs(L1 - L0 - 10.0) < 0.2 and abs(R1 - R0) < 0.2
+        assert "( +10.0)" in w.line()
+    finally:
+        w.close()
+        board.close()
+    assert w.port.lost is None and w.port.stats["requests"] == 0
+    assert heard == [] and {sid: (s.torque, s.goal) for sid, s in board.servos.items()} == before
