@@ -29,7 +29,8 @@ APPROACH_M_S, STEP_M_S = .05, .04
 LEG_CLEARANCE_M = .05
 EXIT_GAP_M = .30
 MAX_TABLE_YAW_DEG = 15.
-LAB_TABLE_LEG_RIGHT_M = .86    # measured by hand on the lab table, 2026-12-05
+LAB_TABLE_LEG_RIGHT_M = .86    # from the film's close-left corner, measured by hand on 2026-12-05
+LAB_AREA_RIGHT_M = .06         # the wipe area starts this far right of the film's close-left corner
 
 
 def turn_z(yaw, xy):
@@ -222,6 +223,8 @@ def main():
                                                           '(5 deg clockwise is -5); ignored with --table-file')
     parser.add_argument('--yaw-correct', type=float, default=0.,
                         help='with --table-file, turn the sensed table about the area corner, deg counterclockwise')
+    parser.add_argument('--area-right', type=float, default=LAB_AREA_RIGHT_M,
+                        help="shift the area right of the film's close-left corner, m")
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     gap, corner_right, yaw, view = args.gap, args.corner_right, math.radians(args.yaw), None
@@ -230,7 +233,9 @@ def main():
         print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
               f'{height:.3f} m, near edge {gap:.2f} m ahead of the base front, corner {-corner_right:+.2f} m left, '
               f'turned {math.degrees(yaw):+.1f} deg')
-    document = build(args.width, args.depth, gap, corner_right, args.leg_right, args.radius, args.creep,
+    corner_right += args.area_right
+    leg_right = None if args.leg_right is None else args.leg_right - args.area_right   # from the area corner
+    document = build(args.width, args.depth, gap, corner_right, leg_right, args.radius, args.creep,
                      args.circle_time, args.max_under, yaw_rad=yaw, table_view=view)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']

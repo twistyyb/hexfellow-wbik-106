@@ -52,17 +52,22 @@ else
 # The 2D panel (planned trajectory, then progress): start it if needed, show the plan, open it on the monitor.
   printf '{"trajectory": "%s", "lift": %s, "mode": "%s"}\n' "$PWD/$trajectory" "${lift[1]:-null}" "$mode" > runs/preview.json
 fi
-if ! curl -s -m 2 localhost:8080/watched >/dev/null; then
-  pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
-  nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
-  sleep 3
+# Use this checkout's panel: other checkouts on this computer run their own on other ports.
+port=
+for candidate in 8080 8081 8082 8083 8084; do
+  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then port=$candidate; break; fi
+  if ! curl -s -m 2 -o /dev/null localhost:$candidate/; then
+    pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
+    nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs --port $candidate ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
+    sleep 3; port=$candidate; break
+  fi
+done
+url=http://localhost:${port:-8080}
+export PANEL_URL=$url
+echo "Trajectory view: $url"
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 $url/watched)" != yes ]; then
+  (xdg-open $url >/dev/null 2>&1 &)
 fi
-echo "Trajectory view: http://localhost:8080"
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 localhost:8080/watched)" != yes ]; then
-  (xdg-open http://localhost:8080 >/dev/null 2>&1 &)
-fi
-common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"} ${wait[@]+"${wait[@]}"}
-        --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"

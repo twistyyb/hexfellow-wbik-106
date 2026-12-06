@@ -346,6 +346,8 @@ def main():
                 self.reply(200, 'application/json', json.dumps(state).encode())
             elif self.path == '/plan':
                 self.reply(200, 'application/json', json.dumps(watcher.snapshot().get('plan')).encode())
+            elif self.path == '/runs':   # which checkout this panel serves (used by robot_run.sh)
+                self.reply(200, 'text/plain', str(watcher.runs.resolve()).encode())
             elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)
                 self.reply(200, 'text/plain', b'yes' if time.monotonic() - last_view[0] < 5 else b'no')
             elif self.path.startswith('/video/') and self.path[7:] in cameras:

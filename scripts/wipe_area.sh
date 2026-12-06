@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
     --sense) sense=1; shift; continue ;;
     --table-file) file_table=$2 ;;
     --lift) lift=$2 ;; --table-height) table=$2 ;; --press) press=$2 ;;
-    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw|--yaw-correct) plan+=("$1" "$2") ;;
+    --width|--depth|--gap|--corner-right|--leg-right|--radius|--creep|--circle-time|--max-under|--yaw|--yaw-correct|--area-right) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2
