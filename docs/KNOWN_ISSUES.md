@@ -13,7 +13,8 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
 6. **All 14 mappings in `robot_resources/config/hardware/` carry `read_only_candidate`.** [ran] Local deployment configs aren't in this repo by design.
 7. **The lab robot config (`configs/hardware/lab_robot/`, from Zi Wang on 2026-12-01) is arm-only and source-bound.** The lift holds, the base stays still and both grippers are `null` (removed). `research_release.json` hashes 271 files; our `main` changes five of them (`ik_core.py`, `motion_profile.py`, `simulation.py`, `scheduling.py`, `shm_comm.py`), so its preflight fails there by design. Use Zi's commit `1195136` for robot runs (`docs/ROBOT_DAY.md`). [ran: hash check]
-8. **No target detection, tracking, localization or state filter exists.** [ran: code search]
+8. **The robot's grippers are not the GP80.** Since 2026-12-01 the hands carry the UMI grippers 003L/003R, driven by their own USB host driver, copied into `src/hexfellow_deploy/umi_gripper/` on 2026-12-05 (`docs/UMI_GRIPPER_PROVENANCE.json`); `scripts/umi_hold.py` holds the eraser with one gripper, run on the software board only so far. Every URDF, sim scene, TCP site and profile here still models the GP80, and `gripper_sdk.py` doesn't apply to them. Grip mode faults after 60 s of contact (120 s at most), and every fault releases both grippers; on the driver's software board, a 0.5 s re-grip restarts the timer. [code; sim board ran]
+9. **No target detection, tracking, localization or state filter exists.** [ran: code search]
 
 ## Status
 | Capability | Status | Basis |
@@ -75,6 +76,7 @@ Not fully audited: most of `calibration/docs/`, `HAND_V15_SKILLS.md`, and the la
 ## macOS
 - **Works:** IK, single-process sim and the benchmark case above. Headless self-test passes. [ran]
 - **Tests:** expect 447 passed (432 before `tests/test_whole_body.py`), 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
+  On 2026-12-05 (`b0cd9b9`): 511 passed, 36 failed, 3 skipped. 22 failures are the Mac causes above. The other 14 fail on any OS: `tests/test_manual_base.py` and `tests/test_scan_pulse.py` build `PoseExecutor` with `object.__new__` and don't set `whole_body`, which `d7d0b83` added (`control/executor.py:38`), so they raise `AttributeError` before checking anything. The runtime always runs the constructor and is unaffected. Fix: `obj.whole_body = False` in both fixtures; Bryan may already have it locally. [ran]
 - **Full runtime:** fails stock. With fork, `MUJOCO_GL=cgl` and stubbed Linux scheduler calls, it ran headless in sim but slowly (83-86 Hz instead of 100), measured in a few short runs on a loaded machine. [ran] Those workarounds aren't in the repo.
 - **Hardware and ROS 2:** use Linux.
 

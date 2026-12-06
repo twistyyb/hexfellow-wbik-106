@@ -1,0 +1,137 @@
+{
+  "source": "umi_gripper_driver.zip from the robot owners (Gradient Robotics), received 2026-12-05; a copy of henry_policy/deploy/umi_gripper",
+  "archive_sha256": "61be3859c679bdb2f6b9be42552df850923b142a72e44e39136368ad7abb9a0e",
+  "changes": [
+    "umi_bridge.py not copied: it is written for henry_policy's bridge loop",
+    "observation_at and forces_at removed: they import henry_policy for image-time alignment",
+    "runlog no longer pushes a row per run to GitHub (sync, launch_sync, not_sent removed)"
+  ],
+  "files": [
+    {
+      "source": "umi_gripper_driver/__init__.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/__init__.py",
+      "source_sha256": "3c53185d2992b4eff2455796f3492d18b83bc0c38acff2ffa18c4d4ea2222fcf",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/angles.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/angles.py",
+      "source_sha256": "24fe862f4262a24199a2f7670099b18ccef5218d93732a14a73c364ec0375a55",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/clock.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/clock.py",
+      "source_sha256": "936171b3e96ff30cbd59f76954b942eee1db5c82e96c2795abb05fc95a6ea4f6",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/config.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/config.py",
+      "source_sha256": "b61346420280896432c7140fff0865e94b8f75f47aa112dbfb451a589a597f60",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/driver.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/driver.py",
+      "source_sha256": "357430974325ad371eb495e0d9c1a0e32612e371b957f2a33d10ddb74e954fdd",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/encoder_loop.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/encoder_loop.py",
+      "source_sha256": "744636b62e6c0215f1702625b2781c43cf9c94afb843e0965db31a8707dc59b2",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/facts.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/facts.py",
+      "source_sha256": "7ba1e38f0e2d523fd4a5b688cd4311765049b2bc71a45c30d366a0cbb227de44",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/force.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/force.py",
+      "source_sha256": "4d72ba6a227104796bba9a0843e73b38f46827d14228ac5a2c828062e80f75d2",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/frames.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/frames.py",
+      "source_sha256": "993a275869bcf6bfe0bd686f16304dd625f084c8a5a8599ae72ac9bcf187a565",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/grip.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/grip.py",
+      "source_sha256": "a4bd105b69039668d30665a87f600d4165f8fad5dfa74691f0c865b8b6f06d2f",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/loadcells.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/loadcells.py",
+      "source_sha256": "fa8ebe5104a2caaf00cf87c0425210a95908b9fc914b939231222572b2e95262",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/motion.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/motion.py",
+      "source_sha256": "8634d5ed6d7efb4e8eeaf27f19c2c231e364680542b15b03bc807c659dfd5371",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/pair.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/pair.py",
+      "source_sha256": "f76212073482736e6ad9c45ca5c8dfe10393d583d3f7ce9e05766cf6e8fb3457",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/policy_io.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/policy_io.py",
+      "source_sha256": "f71d671ef5173829c484377ab4602d9d11c32686ff36aa3f6a4a1d481b4c0513",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/port.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/port.py",
+      "source_sha256": "58ada21543bf0e9574cfb60b2e995392554c1eaf22e6cdd948bff3220c21960a",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/record.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/record.py",
+      "source_sha256": "3d7ea8cddc31f3091c68711f2d4e623da773142caca9c41c97a4b103001ec6b2",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/runlog.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/runlog.py",
+      "source_sha256": "eccbc92116a08cf0d5f9e78010f85ace53bc25e11d2709bdc8b5926b58328454",
+      "modified": true
+    },
+    {
+      "source": "umi_gripper_driver/safety.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/safety.py",
+      "source_sha256": "0bb6576e4c73a958b5cb7c274be06dd4d035200e259c9c983c90875814bf0043",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/sim_board.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/sim_board.py",
+      "source_sha256": "8d550415160bc92ca173ac2417733e048f934ad2e22b3595572f961dee438450",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/sts.py",
+      "destination": "src/hexfellow_deploy/umi_gripper/sts.py",
+      "source_sha256": "0ba97e825d0c3c8595fa48144cbe7bc36474468d3a7ebdaed1dda9b399b85132",
+      "modified": false
+    },
+    {
+      "source": "umi_gripper_driver/umi_bridge.py",
+      "destination": null,
+      "source_sha256": "478d2743b813b55df3707678aa255d51590422c289a7655a1bf2a74eeab4b263",
+      "modified": false
+    }
+  ]
+}

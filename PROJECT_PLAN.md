@@ -49,7 +49,7 @@ Wiping with both hands is dropped for now.
 ## Decisions
 - **Table collision is a hard constraint.** The base stays outside the table footprint, inflated by the base's size plus a margin.
 - **Base path is soft.** A recommended base trajectory around the table guides the solver through a soft reference. The base is never commanded directly.
-- **Controller:** Bryan's GP80 whole-body adapter (`control/whole_body_ik.py`, `docs/WHOLE_BODY.md`). It has the GP80 the robot uses, takes the base pose from odometry, and runs on the deployment stack that leads to the hardware.
+- **Controller:** Bryan's GP80 whole-body adapter (`control/whole_body_ik.py`, `docs/WHOLE_BODY.md`). It models the GP80, which is no longer on the robot (see Risks); it takes the base pose from odometry, and runs on the deployment stack that leads to the hardware.
 - **Simulator truth only for scoring.** The true table and base pose may check results, never feed control.
 - **Classical first.** Each part gets a working classical version first. Learned methods are welcome after that, to improve on it or replace it.
 - **Workflow:** no PRs. Each person works on their own branch (`bryan`, `eva`, `liam`, `varun`), merges `main` into it often, and merges it into `main` once it runs.
@@ -83,6 +83,7 @@ The controller gets the base pose from wheel odometry, never from simulator trut
 | The solver only knows about self-collision | Arm-to-table contact isn't modeled |
 | Self-collision is off today | Must be on before both arms work together (stretch goal) |
 | The ZED head camera needs an NVIDIA GPU; the team desktop that runs the robot has none (`docs/ROBOT_DAY.md`) | No table or object sensing on the robot until the camera runs somewhere |
+| The robot now carries the UMI grippers 003L/003R (Gradient Robotics, shared with other groups); the GP80s are not coming back. They hold the eraser in grip mode, and every gripper fault releases both grippers. Grip mode faults after 60 s of contact (120 s at most by config); one long side of `wipe_lap.yaml` takes about 129 s. The sim and IK still model the GP80 | The eraser drops mid-side unless the owners allow longer holds or we re-grip; hand position on hardware is off by the unknown TCP difference until we have the 3D files |
 | Late command resends brake the robot: 3 of 13 runs on 2026-12-01, once with the desktop idle; the loop runs at 78-84 Hz, not 100 (`docs/ROBOT_REFERENCE.md`) | A full lap may be cut short by a fault; nothing else may run on the desktop during a run |
 
 
@@ -189,14 +190,17 @@ To reproduce the items below, run the wipe lap: `.venv/bin/mjpython scripts/mac_
 - [ ] Orders in by Nov 18: pad or sponge and a printed GP80 mount, printed markers, cube, empty cans
 
 ### 4. Hardware: first wipe
-The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`). By 2026-12-05 the base and arms moved together on the robot under our whole-body code, on a small wiping trajectory. The GP80s were removed on 2026-12-01 and are expected back.
+The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`). By 2026-12-05 the base and arms moved together on the robot under our whole-body code, on a small wiping trajectory. The GP80s were removed on 2026-12-01 and are not coming back; the hands carry the UMI grippers 003L/003R, which other groups also use.
 - [x] First session with Zi: power on, E-stop, preflight, arm-only mouse drag, save the logs (2026-12-01; 13 runs, `docs/ROBOT_REFERENCE.md`)
 - [x] Run our whole-body code on the robot with the base moving (`configs/hardware/wbik_robot/`, `scripts/rebind_research.py`); small wiping trajectory by 2026-12-05
 - [ ] Check lift tracking and height against a tape measure; it moves on the robot, but controller and height errors are unknown, and the mapping's lift direction and zero are unverified
 - [ ] Get the head camera running on the robot computer: the ZED SDK needs an NVIDIA GPU, and the team desktop only has a stub
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
-- [ ] Check the GP80 holds the pad
+- [ ] Get the UMI gripper 3D files (requested 2026-12-05), mass, `umi_mount.json` and handoff doc from the owners; ask whether grip mode may hold longer than 120 s
+- [ ] Model the UMI gripper in the URDF and sim scene: meshes, TCP at the eraser face, mass
+- [x] Copy the gripper driver into the repo without its GitHub run-log push, and an eraser-hold script with re-grips (`src/hexfellow_deploy/umi_gripper/`, `scripts/umi_hold.py`); software board only (2026-12-05)
+- [ ] Hold the eraser through one long side: longer holds approved, or re-grips under 60 s (rehearsed on the driver's software board, not on the robot)
 - [ ] Re-anchor the table to odometry from markers during a run
 - [ ] Confirm the keep-out at slow speed next to the real table
 - [ ] Wipe one long side on the robot, slow first

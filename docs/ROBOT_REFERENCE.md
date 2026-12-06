@@ -11,7 +11,7 @@ What we know about the physical robot and how it is set up, collected from Zi Wa
 | MIT gains | kp 250 / 250 / 200 / 200 / 150 / 150 / 150, kd 9.75 / 9.75 / 4.875 / 4.875 / 2.44 / 2.44 / 2.44 (manufacturer recommendation with a GP80) [cfg] |
 | Lift | Rises to the top at power-on and reads 0.422 m, its upper limit; held there in every mode (speed cap 0.025 m/s, manufacturer 0.24 m/s, payload 25 kg) [ran][cfg] |
 | Base | Base controller connected and reporting odometry in every session. Deployment caps 0.4 m/s, 0.25 rad/s, 2.0 m/s² and 2.0 rad/s². Documented 2.0 m/s and 2.0 rad/s (operator-relayed 2.9 m/s). Never commanded to move yet [cfg][ran] |
-| Grippers | GP80s removed on 2026-12-01; both hands report `absent` [ran] |
+| Grippers | GP80s removed on 2026-12-01 and not coming back. The hands now carry the UMI grippers 003L/003R (Gradient Robotics; two STS3250 servos, finger encoders and tip load cells each, on their own USB boards), shared with other groups. Driven by their host driver, not the Hexfellow SDK. No firmware watchdog: if the driver dies with torque on, only the E-stop cutting 12 V stops them. Every fault releases both. Both USB boards are on the team desktop (`/dev/serial/by-id/usb-Gradient_Robotics_UMI_gripper_<UID>-if00`, ttyACM0 = 003L, ttyACM1 = 003R on 2026-12-05); no gripper driver is installed there [ran: device listing only; driver code read] |
 | Head camera | ZED in the config; not used (our desktop has no NVIDIA GPU, see the stub in `ROBOT_DAY.md`) |
 
 ## Firmware and SDK [log]
@@ -76,4 +76,4 @@ To make sim runs look like the robot:
 - Base odometry delay, rate and drift on the floor, and how fast the base really decelerates.
 - Whether the loop can reach 100 Hz with real-time priority, and what limits it now.
 - Lift direction and zero (unverified in the mapping).
-- When the GP80s return, and the gripper calibration then.
+- UMI gripper geometry, mass and TCP (3D files requested 2026-12-05), and whether the base E-stop cuts their 12 V.
