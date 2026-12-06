@@ -29,6 +29,7 @@ APPROACH_M_S, STEP_M_S = .05, .04
 LEG_CLEARANCE_M = .05
 EXIT_GAP_M = .30
 MAX_TABLE_YAW_DEG = 15.
+LAB_TABLE_LEG_RIGHT_M = .86    # measured by hand on the lab table, 2026-12-05
 
 
 def turn_z(yaw, xy):
@@ -209,7 +210,8 @@ def main():
     for name, default in (('width', .5), ('depth', .5), ('gap', .30), ('corner-right', 0.), ('radius', .08),
                           ('creep', .012), ('circle-time', 4.5), ('max-under', .11)):
         parser.add_argument(f'--{name}', type=float, default=default)
-    parser.add_argument('--leg-right', type=float, help='right leg inner face, m right of the corner')
+    parser.add_argument('--leg-right', type=float, default=LAB_TABLE_LEG_RIGHT_M,
+                        help='right leg inner face, m right of the corner (default: the lab table)')
     parser.add_argument('--table-file', help='sensed or nominal table description: sets --gap, --corner-right and the '
                                              'table yaw, and draws the table and tags')
     parser.add_argument('--yaw', type=float, default=0., help='table turn seen from above, deg, counterclockwise positive '
