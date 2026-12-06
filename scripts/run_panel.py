@@ -73,7 +73,8 @@ def plan(document, lift_m):
     times = np.arange(0., trajectory.duration + .05, .1)
     hand = [[round(float(t), 2), *np.round(trajectory.sample(t)['right'].position, 4).tolist()] for t in times]
     base = [] if reference is None else [[round(float(t), 2), *np.round(reference(t), 4).tolist()] for t in times]
-    return dict(duration_s=float(trajectory.duration), hand=hand, base=base)
+    steps = stages_for(document)
+    return dict(duration_s=float(trajectory.duration), hand=hand, base=base, wipe_from_s=float(steps[-1][1]))
 
 
 class RunWatcher:
@@ -85,6 +86,7 @@ class RunWatcher:
         self.kinematics = Kinematics(ROOT / 'robot_resources/urdf/maver_x4_gp80_zed_40deg.urdf',
                                      load_assembly(ROOT / 'configs/hardware/lab_robot/assembly.yaml'))
         self.runs, self.state, self.lock = Path(runs), {}, threading.Lock()
+        self.eraser = yaml.safe_load((ROOT / 'configs/wiping/eraser.yaml').read_text())
         self.key = None
         self.plan, self.plan_error = None, None
 
@@ -191,7 +193,7 @@ class RunWatcher:
         measured = row.get('measured')
         with self.lock:
             self.state = dict(
-                key=key, run=folder.name if folder else 'planned, waiting for GO', mode=mode,
+                eraser=self.eraser, key=key, run=folder.name if folder else 'planned, waiting for GO', mode=mode,
                 trajectory=(self.document or {}).get('name'), plan=self.plan, plan_error=self.plan_error,
                 stages=stages, current=current, time_s=t, duration_s=duration or (self.plan or {}).get('duration_s'),
                 progress=None if t is None or not duration else min(1., t / duration),
@@ -263,7 +265,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 .big{font-size:22px;margin:6px 0}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
 <div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
-<span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span></div><div class=cams id=cams></div></div>
+<span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span><span style=color:#5ab4ff>&#9632; eraser pad coverage (nominal)</span></div><div class=cams id=cams></div></div>
 <div><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
 <div id=stages></div><table id=numbers></table></div></div><script>
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
@@ -276,6 +278,8 @@ c.strokeStyle='#2a2a2a';c.fillStyle='#666';c.font='14px system-ui';for(let g=Mat
 for(let g=Math.ceil(y0*5)/5;g<y1;g+=.2){let a=P(x0,g);c.beginPath();c.moveTo(a[0],0);c.lineTo(a[0],H);c.stroke();c.fillText(g.toFixed(1),a[0]+3,H-5)}
 const line=(q,color,w,dash)=>{c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.stroke();c.setLineDash([])};
 const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%5)return;let a=P(p[1],p[2]);c.fillStyle=(s.time_s!=null&&p[0]<=s.time_s)?'#555':color;c.beginPath();c.arc(a[0],a[1],r,0,7);c.fill()});
+const E=s.eraser,pad=(x,y)=>{let L=E.pad_size_m[0],Wd=E.pad_size_m[1],o=E.pad_offset_from_grasp_xy_m,a=P(x+o[0]+L/2,y+o[1]+Wd/2);return[a[0],a[1],Wd*k,L*k]};
+c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(p[0]>=s.plan.wipe_from_s&&i%3==0)c.fillRect(...pad(p[1],p[2]))});
 line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
 const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');
 line(s.trail||[],'#4d8',3);line(s.hand_trail||[],'#fff',1.5);
@@ -283,7 +287,7 @@ let o=s.odometry||[0,0,0],cs=Math.cos(o[2]),sn=Math.sin(o[2]),B=(x,y)=>P(o[0]+cs
 c.strokeStyle='#4d8';c.lineWidth=2;let a=B(0,0);c.beginPath();c.arc(a[0],a[1],.399*k,0,7);c.stroke();c.beginPath();c.moveTo(...B(.309,.25));c.lineTo(...B(.309,-.25));c.stroke();
 c.fillStyle='#4d8';c.beginPath();c.arc(a[0],a[1],6,0,7);c.fill();
 if(s.body_velocity){let v=s.body_velocity,e=B(v[0]*5,v[1]*5);c.strokeStyle='#f55';c.lineWidth=4;c.beginPath();c.moveTo(...a);c.lineTo(...e);c.stroke();c.fillStyle='#f55';c.fillText('base velocity x5 s',e[0]+5,e[1])}
-if(s.hand){let q=P(s.hand[0],s.hand[1]);c.fillStyle='#fff';c.beginPath();c.arc(q[0],q[1],7,0,7);c.fill()}}
+if(s.hand){c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(...pad(s.hand[0],s.hand[1]));let q=P(s.hand[0],s.hand[1]);c.fillStyle='#fff';c.beginPath();c.arc(q[0],q[1],7,0,7);c.fill()}}
 async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
 $('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;

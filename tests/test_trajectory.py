@@ -247,3 +247,20 @@ def test_run_panel_plans_the_wipe_with_the_approach_in_two_dimensions():
     assert abs(plan["base"][-1][1] - 0.2) < 1e-3 and abs(plan["base"][-1][2] + 0.36) < 1e-3
     hand_x = [row[1] for row in plan["hand"] if row[0] > document["stages"][-1][1] + 2]
     assert max(hand_x) - min(hand_x) > 0.19
+
+
+def test_wipe_side_circles_and_lift_from_the_contact_calibration():
+    spec = importlib.util.spec_from_file_location("make_wipe_side", WORKSPACE / "scripts/make_wipe_side.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.lift_for_table(0.75) == (0.365, 0.089)
+    assert module.lift_for_table(0.76, press_m=0.005)[0] == 0.37
+    with pytest.raises(ValueError):
+        module.lift_for_table(0.9)
+    document = module.build(0.2, 0.36, pattern="circles", radius_m=0.06)
+    start = {"right": (np.array([0.5, -0.25, 1.0]), np.eye(3)), "left": (np.array([0.5, 0.25, 1.0]), np.eye(3))}
+    trajectory = trajectory_from_spec(document, start)
+    wipe_from = document["stages"][-1][1]
+    hand = np.array([trajectory.sample(t)["right"].position for t in np.linspace(wipe_from + 8, trajectory.duration - 8, 400)])
+    assert abs(np.ptp(hand[:, 0]) - 0.12) < 0.005
+    assert abs(trajectory.sample(trajectory.duration)["right"].position[1] - start["right"][0][1] + 0.36) < 0.01
