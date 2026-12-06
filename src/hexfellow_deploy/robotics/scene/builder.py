@@ -437,10 +437,10 @@ def _add_ik_frames(worldbody: ET.Element, robot_model=None) -> None:
     """Add policy base-link frames, practical TCPs, and draggable IK targets."""
     spec = load_robot_model(robot_model)
     tcp_specs = (
-        ("maver_x4_asm_7_urdf_SLDASM_link_7", LEFT_TCP_SITE, "1 0.32 0.08 0.75"),
-        ("maver_x4_asm_7_urdf_SLDASM2_link_7", RIGHT_TCP_SITE, "0.05 0.72 1 0.75"),
+        ("left", "maver_x4_asm_7_urdf_SLDASM_link_7", LEFT_TCP_SITE, "1 0.32 0.08 0.75"),
+        ("right", "maver_x4_asm_7_urdf_SLDASM2_link_7", RIGHT_TCP_SITE, "0.05 0.72 1 0.75"),
     )
-    for body_name, site_name, rgba in tcp_specs:
+    for side, body_name, site_name, rgba in tcp_specs:
         parent = worldbody.find(f".//body[@name='{body_name}']")
         if parent is None:
             raise RuntimeError(f"Could not attach TCP site to {body_name}")
@@ -450,21 +450,21 @@ def _add_ik_frames(worldbody: ET.Element, robot_model=None) -> None:
             {
                 "name": site_name,
                 "type": "sphere",
-                "pos": _values(spec.tcp_offset_m),
+                "pos": _values(spec.tcp_offset_m[side]),
                 "size": "0.009",
                 "rgba": rgba,
                 "group": "4",
             },
         )
 
-    policy_transform = link7_from_das_base() if spec.auxiliary_joints else np.eye(4)
-    if not spec.auxiliary_joints:
-        policy_transform[:3, 3] = spec.tcp_offset_m
     policy_specs = (
-        ("maver_x4_asm_7_urdf_SLDASM_link_7", LEFT_POLICY_EEF_SITE, "1 0.75 0.08 0.55"),
-        ("maver_x4_asm_7_urdf_SLDASM2_link_7", RIGHT_POLICY_EEF_SITE, "0.05 0.9 1 0.55"),
+        ("left", "maver_x4_asm_7_urdf_SLDASM_link_7", LEFT_POLICY_EEF_SITE, "1 0.75 0.08 0.55"),
+        ("right", "maver_x4_asm_7_urdf_SLDASM2_link_7", RIGHT_POLICY_EEF_SITE, "0.05 0.9 1 0.55"),
     )
-    for body_name, site_name, rgba in policy_specs:
+    for side, body_name, site_name, rgba in policy_specs:
+        policy_transform = link7_from_das_base() if spec.auxiliary_joints else np.eye(4)
+        if not spec.auxiliary_joints:
+            policy_transform[:3, 3] = spec.tcp_offset_m[side]
         parent = worldbody.find(f".//body[@name='{body_name}']")
         if parent is None:
             raise RuntimeError(f"Could not attach policy EEF site to {body_name}")

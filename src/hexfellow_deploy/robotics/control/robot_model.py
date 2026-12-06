@@ -14,7 +14,7 @@ from ..paths import PROJECT_ROOT, URDF_DIR
 class RobotModel:
     model_id: str
     urdf: Path
-    tcp_offset_m: tuple[float, ...]
+    tcp_offset_m: dict[str, tuple[float, ...]]
     auxiliary_joints: tuple[str, ...]
     fixed_auxiliary_positions: tuple[float, ...]
     assets: tuple[tuple[str, str], ...]
@@ -33,7 +33,7 @@ def load_robot_model(reference=None):
         return reference
     if reference is None:
         return RobotModel('maver-x4-das-v3', URDF_DIR / 'maver_x4_asm_asm.urdf',
-                          (.00948191, 0., .262),
+                          dict.fromkeys(('left', 'right'), (.00948191, 0., .262)),
                           tuple(f'robot{s}_joint{i}' for s in ('', '2') for i in range(1, 7)),
                           (0.,) * 12, ())
     path = PROJECT_ROOT / reference['path']
@@ -44,8 +44,11 @@ def load_robot_model(reference=None):
     if data['schema_version'] != 1:
         raise ValueError('unsupported robot model descriptor')
     names, positions = tuple(data['auxiliary_joints']), tuple(data['fixed_auxiliary_positions'])
-    tcp = tuple(data['tcp_offset_m'])
-    if (len(tcp) != 3 or not np.all(np.isfinite(tcp)) or len(names) != len(positions)
+    raw_tcp = data['tcp_offset_m']
+    tcp = {side: tuple(raw_tcp[side] if isinstance(raw_tcp, dict) else raw_tcp) for side in ('left', 'right')}
+    if isinstance(raw_tcp, dict) and set(raw_tcp) != set(tcp):
+        raise ValueError('per-arm tool coordinates need exactly left and right')
+    if (any(len(v) != 3 or not np.all(np.isfinite(v)) for v in tcp.values()) or len(names) != len(positions)
             or len(set(names)) != len(names) or not np.all(np.isfinite(positions))):
         raise ValueError('invalid robot tool coordinates')
     if data['urdf'] not in data['assets']:

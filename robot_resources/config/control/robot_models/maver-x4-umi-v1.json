@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "model_id": "maver-x4-umi-v1",
+  "urdf": "urdf/maver_x4_umi.urdf",
+  "tcp_offset_m": {
+    "left": [
+      0.0432,
+      0.0,
+      0.255
+    ],
+    "right": [
+      0.02348191,
+      0.0,
+      0.189
+    ]
+  },
+  "auxiliary_joints": [],
+  "fixed_auxiliary_positions": [],
+  "assets": {
+    "urdf/maver_x4_umi.urdf": "3403c81652a3c4cd1548db8d5f94501e38ae27d47d223eedf378b3b2cfaf99e1",
+    "urdf/meshes/umi_gripper/umi_gripper.stl": "dd838248855d13eb590adba88aba6b3b5d07fcded9fdb2a3ff713a0c6ab0b241"
+  },
+  "provenance": {
+    "source": "UMI gripper CAD v2.0-A.step (Onshape export from the robot owners, 2026-12-05), sha256 68c4f900bf051dcb2b35334445e80588371569642348a737e4209607b92179ed",
+    "mesh": "Main parts only (no fasteners or board components), one convex hull each, fingers swung closed about their servo shafts until the tips meet; the arm adapter between the plate and the gripper is not in the CAD and not modeled.",
+    "mount": "CAD +X (fingers) along the mount +Z, servo shafts and camera along mount +X (the joint 7 actuator cap side, from photos). Closed fingertips 213 mm from the end of the aluminium plate (measured 2026-12-05), so the CAD origin is 84 mm out.",
+    "tool_mass_kg": 0.45,
+    "mass": "Estimate: handheld version with a Meta controller instead of servos weighed 370 g; two STS3250 servos are 74.5 g each. Inertia is a solid box over the mesh bounds; centre of mass from the hull volumes.",
+    "tcp": "left: closed fingertip centre (measured). right: kept at the GP80 model's 189 mm, which the taped-eraser wipe was tuned around; the eraser is re-taped each session."
+  }
+}

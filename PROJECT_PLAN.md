@@ -83,7 +83,7 @@ The controller gets the base pose from wheel odometry, never from simulator trut
 | The solver only knows about self-collision | Arm-to-table contact isn't modeled |
 | Self-collision is off today | Must be on before both arms work together (stretch goal) |
 | The ZED head camera needs an NVIDIA GPU; the team desktop that runs the robot has none (`docs/ROBOT_DAY.md`) | No table or object sensing on the robot until the camera runs somewhere |
-| The robot now carries the UMI grippers 003L/003R (Gradient Robotics, shared with other groups); the GP80s are not coming back. They hold the eraser in grip mode, and every gripper fault releases both grippers. Grip mode faults after 60 s of contact (120 s at most by config); one long side of `wipe_lap.yaml` takes about 129 s. The sim and IK still model the GP80 | The eraser drops mid-side unless the owners allow longer holds or we re-grip; hand position on hardware is off by the unknown TCP difference until we have the 3D files |
+| The robot now carries the UMI grippers 003L/003R (Gradient Robotics, shared with other groups); the GP80s are not coming back. The eraser is taped to the gripper (decided 2026-12-05), so wiping needs no grip mode and the servos can stay unpowered; the driver runs only the left gripper, for the object stretch goal, where grip mode faults after 60-120 s of contact and every fault drops the object. The sim and IK still model the GP80; one gripper weighs about 0.4-0.5 kg (handheld version with a Meta controller instead of servos: 370 g) | Hand position on hardware is off by the unknown TCP difference until the gripper is modeled. Limp fingers can swing, so the eraser must be taped to a rigid part |
 | Late command resends brake the robot: 3 of 13 runs on 2026-12-01, once with the desktop idle; the loop runs at 78-84 Hz, not 100 (`docs/ROBOT_REFERENCE.md`) | A full lap may be cut short by a fault; nothing else may run on the desktop during a run |
 
 
@@ -198,9 +198,12 @@ The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`
 - [ ] Measure odometry delay and drift, and base deceleration on the gantry
 - [ ] Check the head camera's view of the real markers, and sensed height against a tape measure
 - [ ] Get the UMI gripper 3D files (requested 2026-12-05), mass, `umi_mount.json` and handoff doc from the owners; ask whether grip mode may hold longer than 120 s
-- [ ] Model the UMI gripper in the URDF and sim scene: meshes, TCP at the eraser face, mass
+- [x] Model the UMI gripper for the IK: `x7-umi-whole-body-sim-v1`, per-arm TCP, fingers closed, mass estimated (2026-12-05)
+- [ ] Switch `configs/hardware/wbik_robot/` to the UMI profile and re-sign the binding (`scripts/rebind_research.py`)
+- [ ] Replace the sim plant's GP80 jaws with the UMI fingers (two revolute joints per gripper) for pickup in sim
 - [x] Copy the gripper driver into the repo without its GitHub run-log push, and an eraser-hold script with re-grips (`src/hexfellow_deploy/umi_gripper/`, `scripts/umi_hold.py`); software board only (2026-12-05)
-- [ ] Hold the eraser through one long side: longer holds approved, or re-grips under 60 s (rehearsed on the driver's software board, not on the robot)
+- [ ] Tape the eraser to a rigid part of the right gripper; measure where its wiping face sits relative to the arm flange
+- [ ] Confirm which gripper is on the left hand: `facts.py` names 003L and 003R after the board, not the arm. Read-only: move a finger by hand and watch which board's encoder changes
 - [ ] Re-anchor the table to odometry from markers during a run
 - [ ] Confirm the keep-out at slow speed next to the real table
 - [ ] Wipe one long side on the robot, slow first

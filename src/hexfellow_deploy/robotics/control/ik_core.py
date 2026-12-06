@@ -1519,7 +1519,7 @@ class PinkIKCore:
             parent_frame = (
                 link_frame.parentFrame if hasattr(link_frame, "parentFrame") else link_frame.previousFrame
             )
-            placement = link_frame.placement * pin.SE3(np.eye(3), np.asarray(self.tcp_offset))
+            placement = link_frame.placement * pin.SE3(np.eye(3), np.asarray(self.tcp_offset[side]))
             tcp_frame = pin.Frame(
                 TCP_FRAMES[side],
                 parent_joint,
@@ -1533,7 +1533,7 @@ class PinkIKCore:
             full_previous = full_link.parentFrame if hasattr(full_link, "parentFrame") else full_link.previousFrame
             full_model.addFrame(pin.Frame(
                 TCP_FRAMES[side], full_parent, full_previous,
-                full_link.placement * pin.SE3(np.eye(3), np.asarray(self.tcp_offset)),
+                full_link.placement * pin.SE3(np.eye(3), np.asarray(self.tcp_offset[side])),
                 pin.FrameType.OP_FRAME,
             ), False)
         self._gravity_source_model = full_model
