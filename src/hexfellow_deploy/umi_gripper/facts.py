@@ -54,7 +54,8 @@ GRIPPERS: Dict[str, GripperFacts] = {
     "0042004a4232500320313658": GripperFacts(
         "003L", "0042004a4232500320313658",
         {1: _servo(1, -545, (1654, 2450)), 2: _servo(2, -1238, (1646, 2442))},
-        encoder_clamp_deg=34.0, contact_slow_deg=-2.66, spans=(59.0076, -46.9400), zero_pos=(4068, 2559),
+        # contact -2.99 read on the robot's left arm 2026-12-05 (one slow -3.0 deg close: -2.987); it was -2.66 (11/30).
+        encoder_clamp_deg=34.0, contact_slow_deg=-2.99, spans=(59.0076, -46.9400), zero_pos=(4068, 2559),
         contact_by_shear=((-30, -2.29), (-20, -2.77), (-10, -2.97), (0, -2.88), (10, -2.80), (20, -2.57), (30, -2.05))),
     "0052004a4232500320313658": GripperFacts(
         "003R", "0052004a4232500320313658",
