@@ -29,6 +29,8 @@ def main():
     parser.add_argument('--camera-lift', type=float,
                         help="sim only: sense with the real camera, at the real robot's current lift")
     parser.add_argument('--wait-s', type=float, default=150.)
+    parser.add_argument('--track-table', action='store_true',
+                        help='correct odometry slip in the run from scripts/track_table.py (runs/<run>/table_seen.json)')
     args, plan_args = parser.parse_known_args()
     plan_args = [a for a in plan_args if a != '--']
     run = args.run.resolve()
@@ -51,6 +53,11 @@ def main():
     pending = run / 'plan.pending.yaml'
     if not polite(['scripts/make_wipe_area.py', *plan_args, '--table-file', str(table), '--output', str(pending)]):
         return abort('No plan from that table position (see above).')
+    if args.track_table:
+        import yaml
+        plan = yaml.safe_load(pending.read_text())
+        plan['table_tracking'] = dict(file=str(run / 'table_seen.json'))
+        pending.write_text(yaml.safe_dump(plan, sort_keys=False))
     preview = run.parent / 'preview.json'
     preview.write_text(json.dumps(dict(trajectory=str(pending), lift=lift, mode=args.mode)))
     if args.mode == 'robot':

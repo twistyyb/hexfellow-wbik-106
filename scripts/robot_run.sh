@@ -86,12 +86,14 @@ fi
 echo "Run folder: runs/$name   log: runs/$name.log"
 if [ "$mode" = robot ]; then
   # Head camera video into runs/$name/head.mp4: starts once the camera is free, at low priority, stops with the run.
-  .venv/bin/python scripts/record_head.py > "runs/record_$stamp.log" 2>&1 < /dev/null &
+  # TRACK_TABLE=1: track the table for the slip correction instead (also records head.mp4); sensed runs only.
+  camera_script=record_head.py; [ -z "${TRACK_TABLE:-}" ] || camera_script=track_table.py
+  .venv/bin/python scripts/$camera_script > "runs/record_$stamp.log" 2>&1 < /dev/null &
   recorder=$!
 fi
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
-  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} -- ${PLAN_ARGS:-} &
+  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} ${TRACK_TABLE:+--track-table} -- ${PLAN_ARGS:-} &
   helper=$!
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" > "runs/$name.log" 2>&1 || true
   kill "$helper" 2>/dev/null || true
