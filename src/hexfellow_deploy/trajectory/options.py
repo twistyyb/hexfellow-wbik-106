@@ -48,13 +48,18 @@ class FollowOptions:
     base_reference_yaw_cost: float = 50.
     base_reference_window_s: float = 3.
     base_reference_lead_s: float = 0.
+    # Keep the hand-path base reference at the start's forward position and heading, so the base only
+    # slides sideways (along a table edge) and the arm does all the reaching.
+    base_reference_sideways_only: bool = False
+    # With sideways only: hold forward position and heading from this time on (after an approach drive).
+    base_reference_sideways_from_s: float = 0.
 
     def __post_init__(self):
         if self.idle_arm not in IDLE_ARM_MODES:
             raise ValueError(f"idle_arm must be one of {IDLE_ARM_MODES}")
         costs = (self.pad_roll_cost, self.arm_posture_scale, self.base_damping_linear, self.base_damping_yaw, self.base_reference_cost,
                  self.base_reference_yaw_cost,
-                 self.base_reference_window_s, self.base_reference_lead_s)
+                 self.base_reference_window_s, self.base_reference_lead_s, self.base_reference_sideways_from_s)
         if not all(np.isfinite(c) and c >= 0 for c in costs):
             raise ValueError("Option costs and times must be finite and non-negative")
         cap = self.arm_speed_cap_rad_s

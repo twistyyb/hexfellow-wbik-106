@@ -1,0 +1,74 @@
+# One table side, maximum reach with the base held: from the carry pose the hand moves 6 cm forward and 10 cm
+# down while the pad tilts 45 deg toward the far edge (the wrist can't point it straight down), then 12 strokes
+# of 20 cm forward/back done by the arm, creeping 36 cm to the RIGHT; the base only slides sideways
+# (base_reference_sideways_only). Strokes span 0.47-0.67 m in front of the base centre, about 0.40 m below the
+# shoulder joint; with the base 3 cm from the table edge the pad covers 0.13-0.33 m in from the edge.
+# For a table of height H and hover c above it: lift = H + c - 0.474 m (scripts/robot_run.sh --lift).
+# Posture study, 2026-12-05: elbow J4 28-92 deg over the stroke, wrist J5 within 6 deg, 1.5 mm in replay.
+# Run: scripts/robot_run.sh sim|robot configs/trajectories/robot_wipe_side.yaml [--lift <m>]
+name: robot_wipe_side
+frame: start
+hands:
+  right:
+  - {type: hold, duration: 1.0}
+  - type: line
+    by: [0.06, 0.0, -0.104]
+    duration: 8.0
+    rotate:
+      axis: [0, 1, 0]
+      angle_deg: 45.0
+  - {type: hold, duration: 1.0}
+  - type: line
+    by: [0.1, 0.0, 0.0]
+    duration: 1.25
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [0.2, -0.03, 0.0]
+    duration: 2.5
+  - type: line
+    by: [-0.1, 0.0, 0.0]
+    duration: 1.25
+  - {type: hold, duration: 2.0}
+  left: hold
+options:
+  idle_arm: hold_in_base
+  right_arm_rest_rad: [-1.084, 1.201, -0.906, 1.201, -0.929, 0.571, -0.503]
+  arm_posture_scale: 5
+  base_damping_linear: 1000
+  base_damping_yaw: 500
+  base_reference_window_s: 10
+  base_reference_cost: 1000
+  base_reference_yaw_cost: 500
+  base_reference_sideways_only: true

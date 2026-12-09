@@ -1,0 +1,117 @@
+{
+ "T_mount_from_camera": [
+  [
+   6.679653277441903e-05,
+   -0.6604031437088651,
+   0.7509112353119185,
+   -0.004824253468072526
+  ],
+  [
+   -0.9999958631802999,
+   -0.0022034439335671483,
+   -0.0018489070065492604,
+   0.06
+  ],
+  [
+   0.002875614805645939,
+   -0.7509080054269497,
+   -0.6604005589225451,
+   0.17502008228810184
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "mount_frame": "maver_x4_asm_URDF_link_1",
+ "base_frame": "maver_x4_asm_maver_x4_base_link",
+ "camera_frame": "raw LEFT optical, undistorted with zed_raw_left_intrinsics_20261205.json; x right, y down, z forward",
+ "method": "robot model ZED optical frame with roll, pitch and height refitted to a floor AprilTag; forward, sideways and yaw from the model",
+ "correction": {
+  "roll_deg": -0.1648052629265028,
+  "pitch_deg": 1.3306619827430781,
+  "height_mm": 34.969536693263954,
+  "std": {
+   "roll_deg": 0.22678335027617064,
+   "pitch_deg": 0.2661035531662237,
+   "height_mm": 6.998583033015055
+  }
+ },
+ "rms_px": {
+  "model": 5.287557373167643,
+  "fitted": 0.5662417254072952
+ },
+ "samples": [
+  {
+   "file": "sample_01.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    0.9675998801109055,
+    0.06753975840557615,
+    -0.011922240270693336
+   ]
+  },
+  {
+   "file": "sample_02.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.0108744983786124,
+    -0.23306966725077263,
+    -1.5103797615116799
+   ]
+  },
+  {
+   "file": "sample_03.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.1584876766333951,
+    0.4579948974590304,
+    -1.5002452820994492
+   ]
+  },
+  {
+   "file": "sample_04.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.550531194032685,
+    0.3771318635532888,
+    -3.048572956408044
+   ]
+  },
+  {
+   "file": "sample_05.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.0398758561824812,
+    0.3201678872104276,
+    1.6515234910499983
+   ]
+  },
+  {
+   "file": "sample_06.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.3345071083926676,
+    0.7795447711237907,
+    1.616149738078136
+   ]
+  },
+  {
+   "file": "sample_07.json",
+   "lift_m": 0.422,
+   "tag_xy_yaw": [
+    1.0813734298339372,
+    0.03760285854990881,
+    1.6783334579705906
+   ]
+  }
+ ],
+ "calibration_accepted": false,
+ "date": "2026-12-05",
+ "lift_m_during_fit": 0.422,
+ "lift_note": "Not read from the robot: where today's robot runs found the lift at startup. The fit holds at other lifts only if the reported lift is right.",
+ "table_height_offset_m": -0.035,
+ "table_height_offset_note": "Sensed table heights read 3.3-3.6 cm high against a 0.73 m tape measurement (whiteboard tags at 16:08 and a 14 cm tag on the table at 17:00, 2026-12-05). Cause unknown; suspects: the 14 cm tag's printed size, the tape reference."
+}
