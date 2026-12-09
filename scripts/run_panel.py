@@ -18,6 +18,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+STARTED = time.time()
+
 import cv2
 import numpy as np
 import yaml
@@ -351,6 +353,8 @@ def main():
                 self.reply(200, 'application/json', json.dumps(watcher.snapshot().get('plan')).encode())
             elif self.path == '/runs':   # which checkout this panel serves (used by robot_run.sh)
                 self.reply(200, 'text/plain', str(watcher.runs.resolve()).encode())
+            elif self.path == '/started':   # epoch seconds this panel loaded its code (robot_run.sh restarts a stale one)
+                self.reply(200, 'text/plain', str(int(STARTED)).encode())
             elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)
                 self.reply(200, 'text/plain', b'yes' if time.monotonic() - last_view[0] < 5 else b'no')
             elif self.path.startswith('/video/') and self.path[7:] in cameras:

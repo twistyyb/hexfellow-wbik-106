@@ -56,7 +56,17 @@ fi
 # Use this checkout's panel: other checkouts on this computer run their own on other ports.
 port=
 for candidate in 8080 8081 8082 8083 8084; do
-  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then port=$candidate; break; fi
+  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then
+    # A panel started before the code last changed cannot read newer plans (it showed nothing): restart it.
+    started=$(curl -s -m 2 localhost:$candidate/started || echo 0)
+    if [ -n "$(find scripts/run_panel.py src/hexfellow_deploy -name '*.py' -newermt "@${started:-0}" 2>/dev/null | head -n 1)" ]; then
+      echo "Panel on $candidate predates the current code: restarting it"
+      pkill -f "run_panel.py --runs runs --port $candidate" || true
+      sleep 1
+    else
+      port=$candidate; break
+    fi
+  fi
   if ! curl -s -m 2 -o /dev/null localhost:$candidate/; then
     pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
     nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs --port $candidate ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
