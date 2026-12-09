@@ -22,6 +22,7 @@ from zed_floor_calibration import RobotModel
 from zed_tags import load_intrinsics
 from hexfellow_deploy.wiping.table_sensing import (MarkerDetector, MarkerLayout, TableEstimator, markers_in_base,
                                                    write_table_description)
+from tool_log import tool_session
 
 
 def consistent_tags(frames, layout_xy, tolerance_m=.08):
@@ -128,4 +129,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("sense_table"):
+        main()

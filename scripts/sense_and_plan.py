@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def polite(command):
     """Keep sensing off the cores and priority the control loop uses."""
     pin = ['taskset', '-c', '12-15'] if shutil.which('taskset') else []
-    return subprocess.run(['nice', '-n', '10', *pin, sys.executable, *command], cwd=ROOT).returncode == 0
+    return subprocess.run(['nice', '-n', '10', *pin, sys.executable, *command], cwd=ROOT,
+                          env=dict(os.environ, HEXFELLOW_NO_TOOL_LOG='1')).returncode == 0
 
 
 def main():

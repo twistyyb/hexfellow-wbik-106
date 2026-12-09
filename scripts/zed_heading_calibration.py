@@ -22,6 +22,7 @@ from scipy.spatial.transform import Rotation
 
 from sense_table_zed import extrinsics_file, sense
 from zed_floor_calibration import RobotModel
+from tool_log import tool_session
 
 
 def capture(out, table, lift_m, d_left, d_right, span_m, extrinsics, seconds, device):
@@ -96,4 +97,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("zed_heading_calibration"):
+        main()

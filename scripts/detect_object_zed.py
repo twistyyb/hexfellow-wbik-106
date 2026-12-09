@@ -30,6 +30,7 @@ from zed_tags import load_intrinsics
 from hexfellow_deploy.wiping.mono_objects import (GREEN_HSV, MonoParameters, _rectangle, detect_boxes, project,
                                                   table_in_camera)
 from hexfellow_deploy.wiping.object_detection import table_to_base
+from tool_log import tool_session
 
 GREY_HSV = ((0, 0, 45), (180, 40, 140))   # IMG_6016: tube S 6-23, V 83-104; wood table S >= 57; paper V >= 150
 OBJECTS = {
@@ -168,4 +169,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("detect_object"):
+        main()

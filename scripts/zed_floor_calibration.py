@@ -27,6 +27,7 @@ from hexfellow_deploy.robot.joints import BASE
 from hexfellow_deploy.sim.scene import build_scene
 from hexfellow_deploy.sim.scene_config import load_scene
 from hexfellow_deploy.wiping.table_sensing import MarkerDetector, MarkerLayout, camera_in_base
+from tool_log import tool_session
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = ROOT / "configs/scenes/apple_on_table.yaml"
@@ -183,4 +184,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("zed_floor_calibration"):
+        main()

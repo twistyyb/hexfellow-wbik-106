@@ -22,6 +22,7 @@ import numpy as np
 from PIL import Image
 
 from hexfellow_deploy.robotics.calibration.charuco import make_board
+from tool_log import tool_session
 
 BOARD_FILE = Path(__file__).resolve().parents[1] / "calibration/config/camera/charuco_letter_35mm.json"
 DPI = 300
@@ -226,4 +227,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("calibrate_zed"):
+        main()
