@@ -94,6 +94,7 @@ def main():
     ap.add_argument("--speed-cap-pct", type=float, default=9.0, help="finger speed cap (9 = 30 deg/s, the driver default); lower closes more gently on a rigid object")
     a = ap.parse_args()
 
+    started = time.time()      # a run begun while this waits for Enter is still this gripper's run
     f = facts.by_name(a.gripper)
     state = ROOT / "runs" / "umi_gripper" / ("sim_state" if a.sim else "state")
     out = ROOT / "runs" / "umi_gripper" / f"pick_{datetime.now():%Y%m%d_%H%M%S}"
@@ -151,7 +152,7 @@ def main():
         stream(a.open_deg, 1.5)
         out.mkdir(parents=True, exist_ok=True)
         log_file = (out / "events.jsonl").open("a")
-        since = time.time()
+        since = started
         print(f"{f.name}: open and holding; waiting for a new run under {a.runs} (start scripts/robot_run.sh now)",
               flush=True)
         folder = next_run(a.runs, since)
