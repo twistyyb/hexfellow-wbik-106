@@ -263,3 +263,15 @@ def test_approach_holds_the_hand_back():
     plain = T.build_approach(VIEW, .40, 0., .33)
     held = T.build_approach(VIEW, .40, 0., .33, retract_m=.15)
     assert held['hands']['right'][1]['by'][0] == pytest.approx(plain['hands']['right'][1]['by'][0] - .15)
+
+
+def test_a_fat_blob_like_the_eraser_is_not_ink_but_a_thick_stroke_is(tmp_path):
+    rect = np.full((300, 400, 3), 235, np.uint8)
+    cv2.polylines(rect, [np.array([[40, 60], [200, 70], [220, 150]], np.int32)], False, (40, 30, 30), 9)      # 18 mm stroke
+    cv2.ellipse(rect, (320, 60), (30, 40), 0, 0, 360, (60, 70, 120), -1)                                      # 6 x 8 cm blob
+    cv2.polylines(rect, [np.array([[300, 120], [330, 150]], np.int32)], False, (40, 30, 30), 6)               # rim bit nearby
+    valid = np.ones(rect.shape[:2], np.uint8)
+    with_filter = dirt_map.mark_mask(rect, valid)
+    without = dirt_map.mark_mask(rect, valid, max_stroke_m=None)
+    assert without[40:80, 300:340].sum() > 1000 and with_filter[20:100, 280:360].sum() == 0
+    assert with_filter[50:80, 40:200].sum() > 500          # the thick pen stroke stays

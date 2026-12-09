@@ -70,12 +70,15 @@ def valid_region(shape, u0, v0, film_uv, tags_uv, tag_size_m, res=RES_M, inset_m
 
 
 # ---------------------------------------------------------------------------------------------- marks
-def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak_fraction=.15, bridge_m=.012):
+def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak_fraction=.15, bridge_m=.012, max_stroke_m=.035):
     """Marks as a boolean mask. Ink is how much darker than the local background the pixel is in its strongest channel
     (green for purple and blue ink, which is dark there), or how saturated it is.
 
     Hysteresis: pixels past value_drop are sure marks; pixels past weak_fraction * value_drop count only when they touch
-    a sure one, so a faint thin pen line is followed along its whole length. Gaps up to bridge_m are closed."""
+    a sure one, so a faint thin pen line is followed along its whole length. Gaps up to bridge_m are closed.
+
+    Anything fatter than max_stroke_m is not a pen stroke (it is the eraser or an arm in the picture, run 233535): it and
+    6 cm around it (its wrapper, the rim) are dropped. None keeps everything."""
     hsv = cv2.cvtColor(rect_bgr, cv2.COLOR_BGR2HSV)
     ink = np.zeros(rect_bgr.shape[:2], np.float32)
     for channel in range(3):
@@ -93,7 +96,24 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
     count, labels, stats, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
     keep = np.zeros(count, bool)
     keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= min_pixels
-    return keep[labels] & (mask > 0) | (keep[labels] & (bridged > 0) & (ink > weak_fraction * value_drop * .5))
+    result = keep[labels] & (mask > 0) | (keep[labels] & (bridged > 0) & (ink > weak_fraction * value_drop * .5))
+    if max_stroke_m:
+        radius = max(1, int(round(max_stroke_m / RES_M / 2)))
+        fat = cv2.morphologyEx(result.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
+        if fat.any():
+            grow = max(1, int(round(.06 / RES_M)))
+            count, labels = cv2.connectedComponents(result.astype(np.uint8), connectivity=8)
+            for label in np.unique(labels[fat > 0]):          # mostly blob (the eraser and its rim): all of it goes
+                part = labels == label
+                if (fat > 0)[part].sum() >= .5 * part.sum():
+                    result = result & ~part
+            fat = cv2.dilate(fat, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2))
+            result = result & (fat == 0)        # a line that runs into a blob keeps everything but the stretch next to it
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(result.astype(np.uint8), connectivity=8)
+            small = np.zeros(count, bool)
+            small[1:] = stats[1:, cv2.CC_STAT_AREA] < min_pixels
+            result = result & ~small[labels]
+    return result
 
 
 def thin(mask):
