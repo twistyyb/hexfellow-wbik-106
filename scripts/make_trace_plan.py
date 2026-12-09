@@ -479,14 +479,8 @@ def main():
                            args.radius, args.advance, args.circle_time,
                            tuple(float(v) for v in args.home.split(',')), (-args.retract, 0.), args.arms_up)
     document['plan']['left_out_m'] = round(float(left_out), 3)
-    if found is not None:
-        # The real frame the plan was made from, with the planned centre line in red, the whole detected line in
-        # white and the hand's path in orange: the monitor shows it next to the plan.
-        hand_uv = document['plan'].pop('hand_uv')
-        dirt_map.overlay_on_frame(evidence, found['H'], [(full[::3], (255, 255, 255), 1), (hand_uv[::6], (0, 140, 255), 1),
-                                                        (inside[::3], (0, 0, 255), 3)], Path(args.output).with_name('plan_overlay.jpg'))
-    document['plan'].pop('hand_uv', None)
     document['plan']['hand_offset'] = [-args.retract, 0.]     # where the hand starts relative to the carry pose (the monitor draws from there)
+    block_uv = None
     if picking:
         import scrub_pick
         options = {} if args.pick_height is None else dict(object_height_m=args.pick_height)
@@ -495,8 +489,19 @@ def main():
                                                  lift_m=args.lift or .365, table_height_m=height, **options)
         except ValueError as error:
             raise SystemExit(f'cannot add the pick: {error}')
-        print(f"block at {np.round(done['object_xy'], 3).tolist()}: picked {'during the scrub' if done['inline'] else 'with the scrub paused (pad lifted)'}, "
-              f"slides {[round(x, 2) for x in done['slides_m']]} m, held {done['held_s']:.0f} s, {done['extra_s']:.0f} s longer")
+        block_uv = reach.to_uv(view, [done['object_xy']])[0]
+        print(f"block goes at {np.round(done['object_xy'], 3).tolist()} (green circle on the plan photo): picked "
+              f"{'during the scrub' if done['inline'] else 'with the scrub paused (pad lifted)'}, slides "
+              f"{[round(x, 2) for x in done['slides_m']]} m, held {done['held_s']:.0f} s, {done['extra_s']:.0f} s longer")
+    if found is not None:
+        # The real frame the plan was made from, with the planned centre line in red, the whole detected line in
+        # white and the hand's path in orange (and the block's spot in green): the monitor shows it next to the plan.
+        hand_uv = document['plan'].pop('hand_uv')
+        circle = [] if block_uv is None else [(np.c_[block_uv[0] + .035 * np.cos(np.linspace(0, 6.3, 40)),
+                                                     block_uv[1] + .035 * np.sin(np.linspace(0, 6.3, 40))], (0, 200, 0), 4)]
+        dirt_map.overlay_on_frame(evidence, found['H'], [(full[::3], (255, 255, 255), 1), (hand_uv[::6], (0, 140, 255), 1),
+                                                        (inside[::3], (0, 0, 255), 3)] + circle, Path(args.output).with_name('plan_overlay.jpg'))
+    document['plan'].pop('hand_uv', None)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "
