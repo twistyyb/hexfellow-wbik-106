@@ -211,6 +211,7 @@ runs use `python`.
 | `--cube-seed S` | `--cubes` | Random layout seed (default 0); same seed, same layout |
 | `--detect-objects` | `--sense-table` | Detect objects on the table from head-camera depth |
 | `--pick-obstacles` | `--sense-table --detect-objects`, a wipe | Pick up an object in the wiping path with the left hand before the pad reaches it, then hold it (see below) |
+| `--pick-only` | `--pick-obstacles` | Keep holding the picked-up object for the rest of the lap instead of putting it back |
 | `--depth-noise C` | `--detect-objects` | Stereo-like depth noise, sigma = C x range^2 (C = 0.005 is about 1 cm at 1.5 m) |
 
 **What you see.** The camera window is a small 480x270 window in the top-right corner of the

@@ -1212,6 +1212,8 @@ def main():
                              '(needs --whole-body --table); with --wipe, then wipe around the sensed table')
     parser.add_argument('--detect-objects', action='store_true',
                         help='with --sense-table: find objects (e.g. the cubes) on the table from head-camera depth')
+    parser.add_argument('--pick-only', action='store_true',
+                        help='with --pick-obstacles: keep holding the picked-up object instead of putting it back')
     parser.add_argument('--pick-obstacles', action='store_true',
                         help='with --sense-table --detect-objects and a wipe: pick up an object in the wiping path '
                              'with the left hand before the pad reaches it (wiping/pickup.py)')
@@ -1266,6 +1268,8 @@ def main():
             parser.error(str(error))
     if args.pick_obstacles and not (args.sense_table and args.detect_objects and (args.wipe or args.trajectory)):
         parser.error('--pick-obstacles needs --sense-table --detect-objects and --wipe or --trajectory')
+    if args.pick_only and not args.pick_obstacles:
+        parser.error('--pick-only needs --pick-obstacles')
     if args.pick_obstacles and args.headless is not None:
         parser.error('--pick-obstacles runs in the viewer')
     if args.detect_objects and not args.sense_table:
@@ -1335,7 +1339,7 @@ def main():
                        head_camera=head_camera, head_camera_fps=args.head_camera_fps,
                        sensing=sensing, sensing_rate_hz=args.sense_rate, trajectory_s=trajectory_s,
                        after_sensing=after_sensing,
-                       pickup_factory=(lambda pb: ObstaclePickup(loop, pb, sensing)) if args.pick_obstacles else None)
+                       pickup_factory=(lambda pb: ObstaclePickup(loop, pb, sensing, put_back=not args.pick_only)) if args.pick_obstacles else None)
     finally:
         if sensing is not None:
             if args.headless is None:

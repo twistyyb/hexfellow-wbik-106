@@ -75,6 +75,7 @@ class PickupSettings:
     max_shift_m: float = 1.2
     right_lift_m: float = .10
     pause_margin_s: float = 4.
+    put_back: bool = True           # False: keep holding the object for the rest of the lap
 
     @property
     def pick_s(self):
@@ -357,7 +358,7 @@ class ObstaclePickup:
             left = self._in_base_sample(self.held_in_base)
             if loop.plant.data.time >= self.next_check:
                 self.next_check = loop.plant.data.time + s.check_period_s
-                if self._hit_time(self.target['centre'], now, s.place_clearance_m) is None:
+                if s.put_back and self._hit_time(self.target['centre'], now, s.place_clearance_m) is None:
                     self._start_place()
         elif state in PLACING:
             left, right = self._placing(state)
