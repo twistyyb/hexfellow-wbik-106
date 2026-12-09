@@ -31,6 +31,7 @@ class DriverConfig:
     contact_check_at_startup: bool = True   # the handoff's startup step 7 (slow close to contact); see driver.startup
     grip: bool = False                   # grip mode (grip.py): squeeze objects, limited by the load cells
     grip_force_max_n: float = 8.0        # the squeeze is cut above this mean tip force; refuse above 10
+    grip_overforce_hold: bool = False    # a tip force over grip_force_fault_n with the jaw not fully closed is a grip to hold at grip_force_max_n, not a fault
     grip_force_fault_n: float = 12.0     # a tip force over this for 3 samples is a fault; refuse above 15
     grip_hold_load_pct: float = 50.0     # servo load allowed while in contact; refuse above 60 (003L reached 42 % at
                                          # 11 N landing on an object, 2026-11-29)

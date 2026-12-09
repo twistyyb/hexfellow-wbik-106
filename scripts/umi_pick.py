@@ -88,6 +88,8 @@ def main():
     ap.add_argument("--open-deg", type=float, default=30.0)
     ap.add_argument("--close-to-deg", type=float, default=5.0, help="commanded opening; grip mode stops at the object")
     ap.add_argument("--force-max-n", type=float, default=3.0, help="squeeze limit; 3 N holds an empty bottle by its cap")
+    ap.add_argument("--hold-overforce", action="store_true", help="a tip force past the 12 N fault level with the jaws not fully closed is "
+                    "a hard grip, not a fault: hold it at --force-max-n instead (the servo load rule still applies)")
     ap.add_argument("--grip-max-s", type=float, default=120.0)
     ap.add_argument("--speed-cap-pct", type=float, default=9.0, help="finger speed cap (9 = 30 deg/s, the driver default); lower closes more gently on a rigid object")
     a = ap.parse_args()
@@ -96,7 +98,7 @@ def main():
     state = ROOT / "runs" / "umi_gripper" / ("sim_state" if a.sim else "state")
     out = ROOT / "runs" / "umi_gripper" / f"pick_{datetime.now():%Y%m%d_%H%M%S}"
     cfg = config.DriverConfig.load(None, state_dir=str(state), grip=True, grip_force_max_n=a.force_max_n,
-                                   grip_max_s=a.grip_max_s, contact_check_at_startup=not a.sim,
+                                   grip_max_s=a.grip_max_s, grip_overforce_hold=a.hold_overforce, contact_check_at_startup=not a.sim,
                                    speed_cap_pct=a.speed_cap_pct)
     board = None
     if a.sim:

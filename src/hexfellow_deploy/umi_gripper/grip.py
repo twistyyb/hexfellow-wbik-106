@@ -89,7 +89,14 @@ class Grip:
         self.f = f
         self.peak_n = max(self.peak_n, f)
         clear = jaw_meas is not None and jaw_meas >= floor + GRIP_ABOVE_FLOOR_DEG
-        if f > self.cfg.grip_force_fault_n and clear:   # pads pressed on each other are R1 / R8's (startup's check)
+        if f > self.cfg.grip_force_fault_n and clear and getattr(self.cfg, "grip_overforce_hold", False):
+            # hold mode: a very high force with the jaws not closed is an object gripped hard (it jammed against the
+            # inner jaws, say). No fault: count it as contact so the depth cap below pulls the squeeze back to
+            # grip_force_max_n and holds it there. The servo load rule (driver.GRIP_CONFIRM_S) still applies.
+            self.over_since = None
+            if not self.contact:
+                self.contact, self.since, self.contacts = True, now, self.contacts + 1
+        elif f > self.cfg.grip_force_fault_n and clear:   # pads pressed on each other are R1 / R8's (startup's check)
             self.over_since = now if self.over_since is None else self.over_since
             if now - self.over_since >= FAULT_S:
                 return self.offset, (f"tip force {f:.1f} N over {self.cfg.grip_force_fault_n:.1f} N for "
