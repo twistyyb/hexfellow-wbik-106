@@ -51,9 +51,13 @@ def test_followup_plans_start_in_order_once_the_plan_before_has_finished(tmp_pat
 
     executor, follow = Mover(), FollowupPlans(tmp_path, every=1)
     (tmp_path / 'plan_2.yaml').write_text('name: scrub\n')
-    assert not follow.poll(executor)                      # the first plan is still running
+    assert not follow.poll(executor)                      # starts parsing in a thread
+    follow.loading.join()
+    assert not follow.poll(executor)                      # parsed, but the first plan is still running
     Trajectory.finished = True
     assert follow.poll(executor) and executor.calls == ['scrub']
     assert not follow.poll(executor)                      # nothing named plan_3.yaml yet
     (tmp_path / 'plan_3.yaml').write_text('name: again\n')
+    assert not follow.poll(executor)
+    follow.loading.join()
     assert follow.poll(executor) and executor.calls == ['scrub', 'again']
