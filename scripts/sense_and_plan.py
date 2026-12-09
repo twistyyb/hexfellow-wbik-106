@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from run_events import log_event
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -39,17 +41,20 @@ def main():
         if time.monotonic() > deadline:
             return print('The run never became ready to sense.', flush=True)
         time.sleep(.2)
-    abort = lambda reason: (print(reason, flush=True), (run / 'abort').write_text(reason))
+    abort = lambda reason: (print(reason, flush=True), (run / 'abort').write_text(reason), log_event(run, 'aborted', reason=reason))
     lift = json.loads((run / 'ready.json').read_text())['lift_m']
+    log_event(run, 'lift_ready', lift_m=lift)
     print(f'\nLift in place at {lift:.3f} m. The robot is holding still.', flush=True)
     if args.mode == 'sim' and args.camera_lift is None:
         table = ROOT / args.table      # no camera in simulation: the nominal description
     else:
         table = run / 'sensed_table.yaml'
         camera_lift = args.camera_lift if args.mode == 'sim' else lift
+        log_event(run, 'sensing_started', camera_lift_m=camera_lift)
         if not polite(['scripts/sense_table_zed.py', '--table', args.table, '--lift-m', f'{camera_lift:.4f}',
                        '--out', str(table)]):
             return abort('Table sensing failed (see above).')
+        log_event(run, 'sensing_done')
     pending = run / 'plan.pending.yaml'
     if not polite(['scripts/make_wipe_area.py', *plan_args, '--table-file', str(table), '--output', str(pending)]):
         return abort('No plan from that table position (see above).')
@@ -58,6 +63,7 @@ def main():
         plan = yaml.safe_load(pending.read_text())
         plan['table_tracking'] = dict(file=str(run / 'table_seen.json'))
         pending.write_text(yaml.safe_dump(plan, sort_keys=False))
+    log_event(run, 'plan_ready')
     preview = run.parent / 'preview.json'
     preview.write_text(json.dumps(dict(trajectory=str(pending), lift=lift, mode=args.mode)))
     if args.mode == 'robot':
@@ -66,7 +72,9 @@ def main():
                   'Type GO to move the arms and base: ', end='', flush=True)
             if tty.readline().strip() != 'GO':
                 return abort('Operator did not confirm.')
+            log_event(run, 'go_confirmed')
     pending.rename(run / 'plan.yaml')
+    log_event(run, 'plan_handed')
     preview.unlink(missing_ok=True)
     print('Plan handed to the run. Ctrl-C stops it; also use Ctrl-C once it has finished.', flush=True)
 

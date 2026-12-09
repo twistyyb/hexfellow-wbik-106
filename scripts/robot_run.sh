@@ -106,3 +106,7 @@ if [ -n "${recorder:-}" ]; then
   tail -n 1 "runs/record_$stamp.log"
 fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"
+# Figures data (CSV, plots) for the run, niced and in the background so the next run isn't held up.
+if [ "$mode" = robot ] && [ -f "runs/$name/control.jsonl" ]; then
+  nohup nice -n 15 .venv/bin/python scripts/export_run.py "runs/$name" > "runs/$name.export.log" 2>&1 < /dev/null &
+fi

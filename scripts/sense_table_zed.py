@@ -46,8 +46,20 @@ def extrinsics_file(path=None):
     return Path(path) if path else sorted(BOARD_FILE.parent.glob("zed_raw_left_floor_extrinsics_*.json"))[-1]
 
 
-def sense(table_path, lift_m, extrinsics_path, seconds, device):
-    """Table estimate in the base frame (odometry origin = the base now), before any height offset."""
+def save_evidence(folder, raw_frames, image, found, k, find, meta):
+    """What the camera saw, for figures later: the last undistorted frame with and without the tag overlay,
+    and every tag detection of the capture (pixel corners, camera-frame pose, base-frame centre)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(folder / 'frame.jpg'), cv2.cvtColor(image, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
+    overlay = find.draw(image.copy(), found, k)
+    cv2.imwrite(str(folder / 'frame_tags.jpg'), cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
+    (folder / 'detections.json').write_text(json.dumps(dict(**meta, intrinsics_k=np.asarray(k).tolist(), frames=raw_frames)))
+
+
+def sense(table_path, lift_m, extrinsics_path, seconds, device, evidence_dir=None):
+    """Table estimate in the base frame (odometry origin = the base now), before any height offset.
+    With evidence_dir, also saves the frame and every tag detection there."""
     base_mount, _ = RobotModel().at(lift_m)
     base_camera = base_mount @ np.array(json.loads(Path(extrinsics_path).read_text())["T_mount_from_camera"])
     layout = MarkerLayout.from_yaml(table_path)
@@ -56,10 +68,14 @@ def sense(table_path, lift_m, extrinsics_path, seconds, device):
     _, k, dist = load_intrinsics(None, zed.width, zed.height)
     maps = cv2.initUndistortRectifyMap(k, dist, None, k, (zed.width, zed.height), cv2.CV_16SC2)
     end = time.monotonic() + seconds
-    frames = []
+    frames, raw_frames, start = [], [], time.monotonic()
     while time.monotonic() < end:
-        found = find.detect(cv2.remap(zed.read(), *maps, cv2.INTER_LINEAR), k)
+        image = cv2.remap(zed.read(), *maps, cv2.INTER_LINEAR)
+        found = find.detect(image, k)
         frames.append(markers_in_base(found, base_camera[:3, :3], base_camera[:3, 3]))
+        raw_frames.append(dict(t_s=round(time.monotonic() - start, 3), tags=[
+            dict(frame_tag, corners_px=np.round(d['corners_px'], 2).tolist(), t_cam_marker=np.round(d['t_cam_marker'], 5).tolist())
+            for frame_tag, d in zip(frames[-1], found)]))
     zed.cap.release()
     layout_xy = {m["id"]: np.array(m["center_table_m"]) for m in layout.nominal["markers"]["corners"]}
     keep, seen = consistent_tags(frames, layout_xy)
@@ -68,6 +84,11 @@ def sense(table_path, lift_m, extrinsics_path, seconds, device):
     for frame in frames:
         table.add([m for m in frame if m["id"] in keep], [0.0, 0.0, 0.0])
     estimate = table.estimate()
+    if evidence_dir:
+        save_evidence(evidence_dir, raw_frames, image, found, k, find, dict(
+            lift_m=lift_m, extrinsics=Path(extrinsics_path).name, kept_ids=sorted(keep), seen_ids=seen,
+            rejected_sightings=table.rejected, T_base_camera=base_camera.tolist(),
+            fit_residual_m=None if estimate is None else float(estimate['fit_residual_m'])))
     if estimate is None:
         raise SystemExit(f"fewer than two tags seen ({table.frames} frames, {table.rejected} sightings rejected as "
                          "too far or tilted); check the live view with scripts/zed_tags.py")
@@ -89,7 +110,8 @@ def main():
     a = parser.parse_args()
     path = extrinsics_file(a.extrinsics)
     offset = a.height_offset_m if a.height_offset_m is not None else json.loads(path.read_text())["table_height_offset_m"]
-    estimate, layout, base_camera, rejected = sense(a.table, a.lift_m, path, a.seconds, a.device)
+    evidence = Path(a.out).with_name(Path(a.out).stem + '_evidence')
+    estimate, layout, base_camera, rejected = sense(a.table, a.lift_m, path, a.seconds, a.device, evidence)
     raw = estimate["surface_height_m"]
     estimate["surface_height_m"] = raw + offset
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +124,7 @@ def main():
     print(f"table centre {x:.3f} m ahead, {y:+.3f} m left, yaw {np.degrees(yaw):+.1f} deg; size {estimate['size_m']} "
           f"(sensed {estimate['size_sensed']})")
     print(f"surface height {raw:.3f} m sensed, {estimate['surface_height_m']:.3f} m after the {offset:+.3f} m offset")
-    print(f"wrote {a.out}")
+    print(f"wrote {a.out} and the camera evidence in {evidence}/")
 
 
 if __name__ == "__main__":
