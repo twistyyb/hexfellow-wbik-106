@@ -56,17 +56,21 @@ class TableAnchoredBaseEstimate:
             record(time_s, self._rotate(velocity_world, -self.correction[2]))
 
     def __call__(self, report, control_timestamp_s):
+        # The IK rejects a base state that changes while its odometry timestamp repeats, so the correction
+        # only moves when a new odometry report arrives.
         stamp = float(report['timestamp_s'])
-        if not self.odometry or stamp > self.odometry[-1][0]:
-            self.odometry.append((stamp, np.asarray(report['odom'], dtype=float)))
-            while self.odometry[0][0] < stamp - self.history_s:
-                self.odometry.popleft()
+        if self.odometry and stamp <= self.odometry[-1][0]:
+            return self.last_output[0].copy(), self.last_output[1].copy()
+        self.odometry.append((stamp, np.asarray(report['odom'], dtype=float)))
+        while self.odometry[0][0] < stamp - self.history_s:
+            self.odometry.popleft()
         if self.last_poll_s is None or control_timestamp_s - self.last_poll_s >= self.poll_s:
             self.last_poll_s = control_timestamp_s
             self._read_sighting()
         self._filter(control_timestamp_s)
         pose, velocity = self.inner(report, control_timestamp_s)
-        return compose(self.correction, pose), self._rotate(velocity, self.correction[2])
+        self.last_output = compose(self.correction, pose), self._rotate(velocity, self.correction[2])
+        return self.last_output[0].copy(), self.last_output[1].copy()
 
     def status(self):
         return dict(correction=[round(float(v), 4) for v in self.correction],

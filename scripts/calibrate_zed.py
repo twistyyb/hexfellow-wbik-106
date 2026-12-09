@@ -61,28 +61,39 @@ def detector(config):
     return cv2.aruco.CharucoDetector(make_board(config))
 
 
-def find_zed():
-    """The ZED's video node, by its USB id: /dev/video0 is whichever camera enumerated first, and after a reboot or
-    re-plug another camera (the Arducam) can take it."""
-    nodes = sorted(Path("/dev/v4l/by-id").glob("*ZED*-video-index0"))
-    if not nodes:
-        print("No ZED found under /dev/v4l/by-id; using /dev/video0", flush=True)
-    return str(nodes[0].resolve()) if nodes else "/dev/video0"
+def zed_device():
+    for node in sorted(Path("/sys/class/video4linux").glob("video*"), key=lambda n: int(n.name[5:])):
+        if "ZED" in (node / "name").read_text():
+            return f"/dev/{node.name}"
+    return "/dev/video0"
 
 
 class ZedLeft:
-    """The ZED's left image over USB at one of MODES. device=None finds the ZED by its USB id."""
-    def __init__(self, device=None, mode="1080"):
-        device = device or find_zed()
-        self.device, (self.width, self.height) = device, MODES[mode]
-        self.cap = cv2.VideoCapture(device)
+    """The ZED's left image over USB at one of MODES. A failed read reopens the camera and retries for
+    retry_s, since the ZED's USB link sometimes fails to start streaming or drops for a moment."""
+    def __init__(self, device=None, mode="1080", retry_s=10.):
+        self.requested, (self.width, self.height) = device, MODES[mode]
+        self.retry_s = retry_s
+        self.open()
+
+    def open(self):
+        """device None: the ZED, found by name each time, since it can come back under another number."""
+        self.device = self.requested or zed_device()
+        self.cap = cv2.VideoCapture(self.device)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * self.width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
 
     def read(self):
         ok, frame = self.cap.read()
-        if not ok:
-            raise RuntimeError(f"no frame from {self.device}")
+        give_up = time.monotonic() + self.retry_s
+        while not ok:
+            if time.monotonic() > give_up:
+                raise RuntimeError(f"no frame from {self.device} for {self.retry_s:.0f} s")
+            print(f"no frame from {self.device}; reopening it", flush=True)
+            self.cap.release()
+            time.sleep(.5)
+            self.open()
+            ok, frame = self.cap.read()
         image = frame[:, :frame.shape[1] // 2]
         if image.shape[:2] != (self.height, self.width):
             raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {self.width}x{self.height}")
@@ -218,7 +229,7 @@ def main():
     sub.add_parser("board").add_argument("out")
     p = sub.add_parser("capture")
     p.add_argument("out")
-    p.add_argument("--device", default=None)
+    p.add_argument("--device", help="default: the ZED, found by name")
     p.add_argument("--mode", choices=MODES, default="1080")
     p.add_argument("--count", type=int, default=30)
     p.add_argument("--min-corners", type=int, default=12)

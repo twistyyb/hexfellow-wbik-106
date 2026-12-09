@@ -48,7 +48,13 @@ def track(folder, table_path, extrinsics_path, device, fps):
     start, written, checked, fits = time.monotonic(), 0, 0., 0
     try:
         while True:
-            image = zed.read()
+            try:
+                image = zed.read()
+            except RuntimeError as error:      # the run keeps its last correction meanwhile
+                print(f'{error}; still trying', flush=True)
+                if not ((now := active_run()) and now[0] == folder):
+                    break
+                continue
             stamp = time.monotonic()
             estimate = table_in_base(find.detect(cv2.remap(image, *maps, cv2.INTER_LINEAR), k), layout, base_camera)
             if estimate is not None:
@@ -81,7 +87,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--table', default='configs/scenes/whiteboard.yaml')
     parser.add_argument('--extrinsics', help='default: the newest zed_raw_left_floor_extrinsics_*.json')
-    parser.add_argument('--device', default=None)
+    parser.add_argument('--device', help='default: the ZED, found by name')
     parser.add_argument('--fps', type=float, default=15.)
     args = parser.parse_args()
     stay_off_the_control_cores()
