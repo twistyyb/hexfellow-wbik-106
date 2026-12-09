@@ -36,7 +36,7 @@ CARRY = wipe.ROOT / 'configs/hardware/keyboard_carry_ik.yaml'
 FINGERTIP_IN_PAD_M = np.array([0.0197, 0., 0.066])   # 003L closed-fingertip centre in the runtime's pad frame
 BOTTLE_TOP_M, GRASP_DEPTH_M = .215, .009
 TALL_TILT_DEG, LOW_TILT_DEG = 75., 50.    # pointing steeper down runs the wrist (J6) into its limit (sim, 2026-12-05)
-HOUSING_DROP_M = .06   # past 50 deg tilt the gripper housing hangs this far below the fingertips, 10+ cm behind them
+HOUSING_DROP_90_M = .055   # gripper housing below the fingertips at 90 deg tilt, none at 50 (UMI CAD: 2.2 cm at 75, 5.4 at 90)
 APPROACH_S, HOVER_M, DESCEND_S, CLOSE_S = 5., .10, 3., 2.
 LIFT_S, LIFT_M, STOW_S, STOW_OUT_M = 3., .08, 3., .05
 PLACE_ABOVE_M, PLACE_HOVER_M, RELEASE_S, BACK_OFF_M, BACK_OFF_S, HOME_S = .005, .05, 2., .10, 3., 6.
@@ -113,9 +113,10 @@ def grasp_plan(top, lift_m, forward_m, tilt_deg, depth_m, table_height_m=None):
     object top centre, with the base forward_m from the start."""
     if not 20 <= tilt_deg <= 75:
         raise ValueError('--tilt must be 20 to 75 deg')
-    if tilt_deg > 50 and table_height_m is not None and top[2] - depth_m - table_height_m < HOUSING_DROP_M + .02:
-        raise ValueError(f'--tilt {tilt_deg:g} puts the gripper housing about {100 * HOUSING_DROP_M:.0f} cm below the '
-                         'fingertips, into the table: use 50 deg or less for a low object')
+    drop = HOUSING_DROP_90_M * max(0., (tilt_deg - 50.) / 40.)
+    if drop and table_height_m is not None and top[2] - depth_m - table_height_m < drop + .02:
+        raise ValueError(f'--tilt {tilt_deg:g} puts the gripper housing about {100 * drop:.0f} cm below the '
+                         'fingertips, within 2 cm of the table: tilt less or grip higher')
     home, carry_rotation = carry_pose(lift_m)
     home = home + [forward_m, 0., 0.]
     shoulder = np.array([forward_m, home[1], 0.])

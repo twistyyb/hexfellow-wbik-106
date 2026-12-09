@@ -29,6 +29,7 @@ SETTLE_S = 6.
 START_GAP_M, END_GAP_M = .30, .05       # base front to the table edge: at the carry startup, after driving in
 REACH_AHEAD_M, REACH_BESIDE_M = .55, -.03   # object from the left shoulder after driving in (the robot pick, 2026-12-08)
 MAX_YAW_DEG = 3.
+TILT_DEG = 75.   # nearly level: tracks 1.5 mm in sim (50 deg: 17 mm sag), housing 4.8 cm over the table at 2 cm depth
 
 
 def approach(table, top, lift_m):
@@ -45,7 +46,7 @@ def approach(table, top, lift_m):
     return float(forward), float(top[1] - shoulder_y - REACH_BESIDE_M)
 
 
-def build(object_top, lift_m, drive_xy=(0., 0.), tilt_deg=pw.LOW_TILT_DEG, depth_m=pw.GRASP_DEPTH_M,
+def build(object_top, lift_m, drive_xy=(0., 0.), tilt_deg=TILT_DEG, depth_m=pw.GRASP_DEPTH_M,
           lift_by_m=pw.LIFT_M, hold_s=10., table_height_m=None, grip_max_s=120.):
     """object_top: the object's top centre (odometry frame, m). drive_xy: base drive in before the pick and back out
     after. table_height_m: for the clearance check only."""
@@ -101,7 +102,7 @@ def main():
                         "object_top_m, else the bottle's 0.215)")
     parser.add_argument('--table-height', type=float, required=True, help='tabletop above the floor, m')
     parser.add_argument('--lift', type=float, help='lift for the run (default: from the table height, as make_pick_wipe)')
-    parser.add_argument('--tilt', type=float, default=pw.LOW_TILT_DEG)
+    parser.add_argument('--tilt', type=float, default=TILT_DEG)
     parser.add_argument('--depth', type=float, default=pw.GRASP_DEPTH_M, help='fingertip centre below the object top, m')
     parser.add_argument('--lift-by', type=float, default=pw.LIFT_M, help='how far the object is lifted, m')
     parser.add_argument('--hold-s', type=float, default=10.)
