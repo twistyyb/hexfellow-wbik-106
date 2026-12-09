@@ -89,13 +89,15 @@ def main():
     ap.add_argument("--close-to-deg", type=float, default=5.0, help="commanded opening; grip mode stops at the object")
     ap.add_argument("--force-max-n", type=float, default=3.0, help="squeeze limit; 3 N holds an empty bottle by its cap")
     ap.add_argument("--grip-max-s", type=float, default=120.0)
+    ap.add_argument("--speed-cap-pct", type=float, default=9.0, help="finger speed cap (9 = 30 deg/s, the driver default); lower closes more gently on a rigid object")
     a = ap.parse_args()
 
     f = facts.by_name(a.gripper)
     state = ROOT / "runs" / "umi_gripper" / ("sim_state" if a.sim else "state")
     out = ROOT / "runs" / "umi_gripper" / f"pick_{datetime.now():%Y%m%d_%H%M%S}"
     cfg = config.DriverConfig.load(None, state_dir=str(state), grip=True, grip_force_max_n=a.force_max_n,
-                                   grip_max_s=a.grip_max_s, contact_check_at_startup=not a.sim)
+                                   grip_max_s=a.grip_max_s, contact_check_at_startup=not a.sim,
+                                   speed_cap_pct=a.speed_cap_pct)
     board = None
     if a.sim:
         board = sim_board.SimBoard(sim_board.SimWorld(), f, start_opening=15.0)
@@ -152,7 +154,14 @@ def main():
               flush=True)
         folder = next_run(a.runs, since)
         invocation = json.loads((folder / "invocation.json").read_text())
-        document = yaml.safe_load((Path(invocation["workspace"]) / invocation["trajectory"]).read_text())
+        trajectory = Path(invocation["workspace"]) / invocation["trajectory"]
+        if not trajectory.exists():
+            print(f"{f.name}: waiting for {trajectory.name} (a sensed run plans after the lift)", flush=True)
+        while not trajectory.exists():
+            if (folder / "abort").exists() or (folder / "control_final.json").exists():
+                raise SystemExit(f"{f.name}: the run ended before its plan; gripper still open")
+            time.sleep(0.2)
+        document = yaml.safe_load(trajectory.read_text())
         events = gripper_events(document)
         hold_s = (document.get("pick") or {}).get("contact_s")
         log("run", folder=folder.name, trajectory=document.get("name"), events=events, contact_s=hold_s)

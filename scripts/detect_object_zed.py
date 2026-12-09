@@ -153,10 +153,16 @@ def main():
     spread = np.median([np.linalg.norm(np.asarray(b["grasp_base"][:2]) - grasp[:2]) for b in best])
     fill = float(np.median([b["fill"] for b in best]))
     size_m = np.median([b["size_m"][:2] for b in best], axis=0)
+    # The silhouette stretches away from the camera along the table; a round object's centre is one radius from its
+    # near side, so take back half the excess length (ruler check 2026-12-08: 9.8 cm long footprint, centre 2.6 cm far).
+    stretch = max(0., float(size_m[0]) - spec["diameter_m"]) / 2
+    yaw = table["pose_xyyaw"][2]
+    grasp[:2] -= stretch * np.array([np.cos(yaw), np.sin(yaw)])
     result = dict(
         object=a.object, grasp_point_odometry_m=[round(float(v), 4) for v in grasp],
         confidence=round(len(best) / frames * fill, 3), frames_seen=len(best), frames=frames, fill=round(fill, 3),
         spread_mm=round(float(spread) * 1000, 1), footprint_m=[round(float(v), 4) for v in size_m],
+        stretch_correction_m=round(stretch, 4),
         expected_diameter_m=spec["diameter_m"], band_m=list(a.band_m or spec["band_m"]),
         object_top_m=spec["cap_top_m"],
         surface_height_m=table["surface_height_m"],
