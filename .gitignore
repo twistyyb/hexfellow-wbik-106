@@ -10,3 +10,4 @@ configs/local/
 *.so
 build/
 .DS_Store
+runs-desktop/

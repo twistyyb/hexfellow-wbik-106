@@ -70,7 +70,7 @@ def main():
     parser.add_argument("--dictionary", default="DICT_APRILTAG_36h11")
     parser.add_argument("--table", help="a table description: its dictionary, tag size and IDs instead")
     parser.add_argument("--intrinsics", help="default: the newest zed_raw_left_intrinsics_*.json")
-    parser.add_argument("--device", default="/dev/video0")
+    parser.add_argument("--device", help="default: the ZED, found by name")
     parser.add_argument("--port", type=int, default=8090)
     a = parser.parse_args()
     if not a.table and not a.size_m:

@@ -5,7 +5,7 @@ startup): positions in metres, rotations as 3x3 matrices, velocities and acceler
 ``HandSample.body_twist()`` converts to the pad-centre body twist the whole-body adapter's ``track()`` takes.
 
 Two kinds of trajectory:
-- ``SegmentTrajectory``: timed segments per hand (hold, line, circle with optional drift), from a YAML
+- ``SegmentTrajectory``: timed segments per hand (hold, line, circle with optional drift, path), from a YAML
   file or dict. Positions are relative to each hand's start unless ``frame: world``. Derivatives are
   analytic and every segment starts and ends at rest, so segments join with continuous velocity and
   acceleration.
@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pinocchio as pin
 import yaml
+from scipy.interpolate import CubicSpline
 
 SIDES = ("left", "right")
 
@@ -178,7 +179,45 @@ class _Circle(_Segment):
         return HandSample(position, self.R0, velocity, zero, acceleration, zero)
 
 
-SEGMENT_TYPES = {"hold": _Hold, "line": _Line, "circle": _Circle}
+class _Path(_Segment):
+    """A smooth curve through 'points' (offsets from the start; a first point of [0, 0, 0] is added if missing).
+
+    Constant speed along the curve except quintic ramps over 'ramp' seconds at each end. 'progress' (optional, one
+    increasing value per point) says how far along the motion each point is reached, so two paths with the same
+    progress stay in step (a hand weaving along a line and the base following the line's smooth centre).
+    Without it, progress is the distance along the points.
+    """
+
+    def __init__(self, spec, *args):
+        super().__init__(spec, *args)
+        points = np.asarray(spec["points"], float)
+        if points.ndim != 2 or points.shape[1] != 3 or len(points) < 2:
+            raise ValueError(f"A path needs at least two [x, y, z] points: {spec}")
+        if np.linalg.norm(points[0]) > 1e-9:
+            points = np.vstack([np.zeros(3), points])
+            progress = None if "progress" not in spec else np.r_[0., spec["progress"]]
+        else:
+            progress = None if "progress" not in spec else np.asarray(spec["progress"], float)
+        if progress is None:
+            progress = np.r_[0., np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+        progress = np.asarray(progress, float)
+        if len(progress) != len(points) or progress[-1] <= 0 or np.any(np.diff(progress) <= 0):
+            raise ValueError("A path's progress must increase, one value per point")
+        if self.duration <= 0:
+            raise ValueError(f"A path needs a positive duration: {spec}")
+        self.ramp = float(spec.get("ramp", 1.))
+        self.span = float(progress[-1])
+        self.curve = CubicSpline(progress, points, bc_type="natural")
+
+    def at(self, t):
+        s, ds, dds = ramped(t, self.duration, self.ramp)
+        q, dq, ddq = s * self.span, ds * self.span, dds * self.span
+        slope, bend = self.curve(q, 1), self.curve(q, 2)
+        zero = np.zeros(3)
+        return HandSample(self.p0 + self.curve(q), self.R0, slope * dq, zero, bend * dq ** 2 + slope * ddq, zero)
+
+
+SEGMENT_TYPES = {"hold": _Hold, "line": _Line, "circle": _Circle, "path": _Path}
 
 
 class _HandPath:

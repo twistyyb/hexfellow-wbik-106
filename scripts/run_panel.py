@@ -18,6 +18,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+STARTED = time.time()
+
 import cv2
 import numpy as np
 import yaml
@@ -92,6 +94,7 @@ class RunWatcher:
         self.eraser = yaml.safe_load((ROOT / 'configs/wiping/eraser.yaml').read_text())
         self.key = None
         self.plan, self.plan_error = None, None
+        self.overlay = None
 
     def source(self):
         """(key, folder or None, trajectory path, lift, mode) of what to show."""
@@ -105,12 +108,18 @@ class RunWatcher:
             return None
         data = json.loads((folder / 'invocation.json').read_text())
         mode = 'robot' if 'interface.backend.backend=hardware' in data.get('overrides', []) else 'sim'
-        return (folder.name, folder, data.get('trajectory'), data.get('startup_lift_m'), mode)
+        trajectory, key = data.get('trajectory'), folder.name
+        later = sorted((f for f in folder.glob('plan_*.yaml') if f.stem[5:].isdigit()), key=lambda f: int(f.stem[5:]))   # follow-up plans
+        if later:
+            trajectory, key = str(later[-1]), f'{folder.name}#{later[-1].stem}'
+        return (key, folder, trajectory, data.get('startup_lift_m'), mode)
 
     def reset(self, key, trajectory, lift):
         self.key, self.offset, self.rows, self.last = key, 0, 0, None
         self.trail, self.hand_trail, self.hand_speed, self.previous_hand, self.wiped = [], [], None, None, False
-        self.plan, self.plan_error, self.document = None, None, None
+        self.plan, self.plan_error, self.document, self.overlay = None, None, None, None
+        if trajectory and Path(trajectory).with_name('plan_overlay.jpg').exists():
+            self.overlay = Path(trajectory).with_name('plan_overlay.jpg')     # the camera frame the plan was made from
         if trajectory and Path(trajectory).exists():
             self.document = yaml.safe_load(Path(trajectory).read_text())
             try:
@@ -199,6 +208,7 @@ class RunWatcher:
             self.state = dict(
                 eraser=self.eraser, key=key, run=folder.name if folder else 'planned, waiting for GO', mode=mode,
                 trajectory=(self.document or {}).get('name'), plan=self.plan, plan_error=self.plan_error,
+                overlay=int(self.overlay.stat().st_mtime) if self.overlay and self.overlay.exists() else None,
                 stages=stages, current=current, time_s=t, duration_s=duration or (self.plan or {}).get('duration_s'),
                 progress=None if t is None or not duration else min(1., t / duration),
                 ik_mode=diagnostic.get('mode'), interval_ms=row.get('interval_ms'),
@@ -271,7 +281,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
 <div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
 <span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span><span style=color:#5ab4ff>&#9632; eraser pad coverage (nominal)</span></div><div class=cams id=cams></div></div>
-<div><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
+<div><img id=overlay style='display:none;width:100%;border:1px solid #333;margin-bottom:8px'><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
 <div id=stages></div><table id=numbers></table></div></div><script>
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
 const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
@@ -286,8 +296,10 @@ const dots=(rows,color,r)=>rows.forEach((p,i)=>{if(i%3)return;let a=P(p[1],p[2])
 const E=s.eraser,pad=(x,y)=>{let L=E.pad_size_m[0],Wd=E.pad_size_m[1],o=E.pad_offset_from_grasp_xy_m,a=P(x+o[0]+L/2,y+o[1]+Wd/2);return[a[0],a[1],Wd*k,L*k]};
 const A=s.plan.area,poly=(q,fill,stroke,w)=>{c.beginPath();q.forEach((p,i)=>{let a=P(p[0],p[1]);i?c.lineTo(...a):c.moveTo(...a)});c.closePath();if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke()}};
 if(A){if(A.table){poly(A.table,'rgba(200,150,90,0.12)','#b84',2);c.fillStyle='#b84';c.fillText(`table ${A.height.toFixed(3)} m (${A.sensed?'sensed':'nominal'})`,...P(A.table[3][0]+.03,A.table[3][1]))}
+if(A.reach){const pc=document.createElement('canvas');pc.width=pc.height=16;const pg=pc.getContext('2d');pg.strokeStyle='#f2d21b';pg.lineWidth=2.5;pg.beginPath();pg.moveTo(-2,18);pg.lineTo(18,-2);pg.moveTo(-2,2);pg.lineTo(2,-2);pg.moveTo(14,18);pg.lineTo(18,14);pg.stroke();poly(A.table,c.createPattern(pc,'repeat'),null);A.reach.forEach(q=>poly(q,'rgb(34,110,74)','#5d9',2));let q0=A.reach[0][0];c.fillStyle='#4c8';c.font='bold 14px system-ui';c.fillText('can reach (solid)  /  cannot reach (hatched)',...P(q0[0]-.03,q0[1]));c.font='14px system-ui'}
 poly(A.area,'rgba(255,255,255,0.08)','#ddd',1.5);c.fillStyle='#ddd';c.fillText('wipe area',...P(A.area[3][0]+.02,A.area[3][1]));
 (A.tags||[]).forEach(t=>{let h=A.tag_size/2,u=[A.inward[0]*h,A.inward[1]*h],v=[A.right[0]*h,A.right[1]*h],q=[[1,1],[1,-1],[-1,-1],[-1,1]].map(([i,j])=>[t[1]+i*u[0]+j*v[0],t[2]+i*u[1]+j*v[1]]);poly(q,'#eee','#000',1);c.fillStyle='#000';c.fillText(t[0],...P(t[1]-.012,t[2]+.012))});
+(A.dirt||[]).forEach(q=>poly(q,'rgba(255,60,60,0.55)',null));if(A.trace)line(A.trace,'#f33',3);
 if(A.leg){let q=P(A.leg[0],A.leg[1]);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
 c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%6==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
 line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
@@ -301,6 +313,7 @@ if(s.hand){c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(...pad(s.hand[0],s.ha
 let planKey=null,planData=null;
 async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
 if(!s.plan){planKey=null;planData=null}else if(planKey!==s.key){let p=await(await fetch('/plan')).json();if(p){p.hand=p.hand.filter((q,i)=>i%2==0);p.base=p.base.filter((q,i)=>i%2==0);planKey=s.key;planData=p}}s.plan=planData;
+if(s.overlay){let o=$('overlay'),u='/overlay.jpg?'+s.overlay;if(o.dataset.u!==u){o.src=u;o.dataset.u=u}o.style.display='block'}else $('overlay').style.display='none';
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
 $('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
 $('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
@@ -349,6 +362,14 @@ def main():
                 self.reply(200, 'application/json', json.dumps(watcher.snapshot().get('plan')).encode())
             elif self.path == '/runs':   # which checkout this panel serves (used by robot_run.sh)
                 self.reply(200, 'text/plain', str(watcher.runs.resolve()).encode())
+            elif self.path.startswith('/overlay.jpg'):   # the planning photo with the planned line drawn on it
+                path = watcher.overlay
+                if path and path.exists():
+                    self.reply(200, 'image/jpeg', path.read_bytes())
+                else:
+                    self.reply(404, 'text/plain', b'no plan photo')
+            elif self.path == '/started':   # epoch seconds this panel loaded its code (robot_run.sh restarts a stale one)
+                self.reply(200, 'text/plain', str(int(STARTED)).encode())
             elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)
                 self.reply(200, 'text/plain', b'yes' if time.monotonic() - last_view[0] < 5 else b'no')
             elif self.path.startswith('/video/') and self.path[7:] in cameras:

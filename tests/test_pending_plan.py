@@ -8,7 +8,7 @@ from hexfellow_deploy.workspace import activate
 
 activate(Path(__file__).resolve().parents[1])
 
-from hexfellow_deploy.control.pending_plan import PendingPlan
+from hexfellow_deploy.control.pending_plan import FollowupPlans, PendingPlan
 from hexfellow_deploy.robot.joints import LIFT
 
 
@@ -40,3 +40,24 @@ def test_pending_plan_aborts(tmp_path):
     (tmp_path / 'abort').write_text('Operator did not confirm.')
     with pytest.raises(RuntimeError, match='did not confirm'):
         pending.poll(Executor(), dict(joint_positions={LIFT: 0.38}))
+
+
+def test_followup_plans_start_in_order_once_the_plan_before_has_finished(tmp_path):
+    class Trajectory:
+        finished = False
+
+    class Mover(Executor):
+        trajectory = Trajectory()
+
+    executor, follow = Mover(), FollowupPlans(tmp_path, every=1)
+    (tmp_path / 'plan_2.yaml').write_text('name: scrub\n')
+    assert not follow.poll(executor)                      # starts parsing in a thread
+    follow.loading.join()
+    assert not follow.poll(executor)                      # parsed, but the first plan is still running
+    Trajectory.finished = True
+    assert follow.poll(executor) and executor.calls == ['scrub']
+    assert not follow.poll(executor)                      # nothing named plan_3.yaml yet
+    (tmp_path / 'plan_3.yaml').write_text('name: again\n')
+    assert not follow.poll(executor)
+    follow.loading.join()
+    assert follow.poll(executor) and executor.calls == ['scrub', 'again']

@@ -105,9 +105,11 @@ class ControlComponent(DABaseInterface):
             if self.startup_carry:
                 executor.start_carry(load_ik_pose(DEFAULT_STARTUP_POSE), plant.read())
             pending = None
+            followups = None
             if self.trajectory and self.await_trajectory:
-                from .control.pending_plan import PendingPlan
+                from .control.pending_plan import FollowupPlans, PendingPlan
                 pending = PendingPlan(self.trajectory, output)
+                followups = FollowupPlans(output)
             elif self.trajectory:
                 executor.start_trajectory(self.trajectory)
             self._ready.value = True
@@ -180,6 +182,8 @@ class ControlComponent(DABaseInterface):
                     measured = plant.read()
                 if pending is not None and pending.poll(executor, measured):
                     pending = None
+                if followups is not None and pending is None:
+                    followups.poll(executor)
                 def feedback_wait(retries):
                     nonlocal state
                     state = dict(state, phase='waiting_for_feedback', feedback_refresh_retries=retries)

@@ -33,6 +33,7 @@ binding=base_$stamp
   --reason "$mode run of $(basename "$trajectory") at $(git rev-parse --short HEAD)" | head -n 1
 deployment=configs/local/$binding/desktop.yaml
 duration=900
+[ -z "${CLOSE_STANDOFF:-}" ] || duration=2400     # two plans and two GOs
 [ -n "$sense" ] || duration=$(.venv/bin/python - "$trajectory" <<'EOF'
 import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
@@ -56,7 +57,17 @@ fi
 # Use this checkout's panel: other checkouts on this computer run their own on other ports.
 port=
 for candidate in 8080 8081 8082 8083 8084; do
-  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then port=$candidate; break; fi
+  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then
+    # A panel started before the code last changed cannot read newer plans (it showed nothing): restart it.
+    started=$(curl -s -m 2 localhost:$candidate/started || echo 0)
+    if [ -n "$(find scripts/run_panel.py src/hexfellow_deploy -name '*.py' -newermt "@${started:-0}" 2>/dev/null | head -n 1)" ]; then
+      echo "Panel on $candidate predates the current code: restarting it"
+      pkill -f "run_panel.py --runs runs --port $candidate" || true
+      sleep 1
+    else
+      port=$candidate; break
+    fi
+  fi
   if ! curl -s -m 2 -o /dev/null localhost:$candidate/; then
     pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
     nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs --port $candidate ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
@@ -86,12 +97,14 @@ fi
 echo "Run folder: runs/$name   log: runs/$name.log"
 if [ "$mode" = robot ]; then
   # Head camera video into runs/$name/head.mp4: starts once the camera is free, at low priority, stops with the run.
-  .venv/bin/python scripts/record_head.py > "runs/record_$stamp.log" 2>&1 < /dev/null &
+  # TRACK_TABLE=1: track the table for the slip correction instead (also records head.mp4); sensed runs only.
+  camera_script=record_head.py; [ -z "${TRACK_TABLE:-}" ] || camera_script=track_table.py
+  .venv/bin/python scripts/$camera_script > "runs/record_$stamp.log" 2>&1 < /dev/null &
   recorder=$!
 fi
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
-  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} -- ${PLAN_ARGS:-} &
+  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} ${TRACK_TABLE:+--track-table} ${CLOSE_STANDOFF:+--close $CLOSE_STANDOFF} -- ${PLAN_ARGS:-} &
   helper=$!
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" > "runs/$name.log" 2>&1 || true
   kill "$helper" 2>/dev/null || true
@@ -104,3 +117,11 @@ if [ -n "${recorder:-}" ]; then
   tail -n 1 "runs/record_$stamp.log"
 fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"
+# How much of the marks were cleaned: a second look at the sheet after the run (VERIFY=1; scripts/trace_line.sh sets it).
+if [ -n "${VERIFY:-}" ] && [ "$mode" = robot ] && [ -n "$sense" ]; then
+  .venv/bin/python scripts/verify_clean.py "runs/$name" 2>&1 | tee -a "runs/$name.log" || true
+fi
+# Figures data (CSV, plots) for the run, niced and in the background so the next run isn't held up.
+if [ -f "runs/$name/control.jsonl" ]; then
+  nohup nice -n 15 .venv/bin/python scripts/export_run.py "runs/$name" > "runs/$name.export.log" 2>&1 < /dev/null &
+fi

@@ -24,6 +24,7 @@ class TrajectoryRun:
         self.trajectory = self.follower = self.reference = None
         self.started_s = None
         self.finished = False
+        self.hold_pose = None
 
     def start(self, now_s):
         from hexfellow_deploy.trajectory import trajectory_from_spec
@@ -55,6 +56,9 @@ class TrajectoryRun:
         if options.delay_compensation:
             from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
             ik.base_estimate = PredictedBaseEstimate(options.assumed_odometry_delay_s)
+        if self.document.get('table_tracking'):
+            from hexfellow_deploy.control.table_tracking import TableAnchoredBaseEstimate
+            ik.base_estimate = TableAnchoredBaseEstimate(ik.base_estimate, **self.document['table_tracking'])
         self.follower = TrajectoryFollower(self.trajectory, options, (np.zeros(3), np.eye(3)))
         self.started_s = now_s
 
@@ -67,6 +71,14 @@ class TrajectoryRun:
         if t >= self.trajectory.duration:
             self.finished = True
             self.ik.track(poses)
+            if self.reference is not None:
+                # Hold where the base stands: chasing the plan's last pose through a small leftover error made the
+                # base command a steady turn that never closed (wheel dead band), and it crept round on its own.
+                if self.hold_pose is None:
+                    self.hold_pose = self.ik.base_estimate_pose()
+                self.ik.set_base_reference(self.hold_pose, position_cost=self.options.base_reference_cost,
+                                           yaw_cost=self.options.base_reference_yaw_cost)
+                return t
         elif twists is None:
             self.ik.track(poses)
         else:
@@ -78,4 +90,5 @@ class TrajectoryRun:
 
     def report(self):
         return dict(name=self.name, duration_s=None if self.trajectory is None else self.trajectory.duration,
-                    base_reference=self.reference is not None, finished=self.finished)
+                    base_reference=self.reference is not None, finished=self.finished,
+                    table_tracking=getattr(self.ik.base_estimate, 'status', lambda: None)())

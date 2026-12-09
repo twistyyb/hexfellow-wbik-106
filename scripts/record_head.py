@@ -36,12 +36,27 @@ def active_run():
             continue
         folder = ROOT / words[words.index('--output') + 1]
         if folder.is_dir():
+            if (folder / 'multi_phase').exists():     # two plans in one run: free only once the last look is done
+                return folder, (folder / 'camera_free').exists()
             return folder, '--await-trajectory' not in words or (folder / 'plan.yaml').exists()
 
 
+def open_camera(device, attempts=6):
+    """The camera with a first good frame. The ZED sometimes comes up in a smaller USB mode right after another
+    program let go of it (640x720 instead of 1280x720); opening it again fixes that."""
+    for attempt in range(attempts):
+        zed = ZedLeft(device, '720')
+        try:
+            return zed, zed.read()
+        except RuntimeError as error:
+            print(f'Camera not ready ({error}); opening it again', flush=True)
+            zed.cap.release()
+            time.sleep(1.)
+    raise SystemExit(f'The camera gave no 1280x720 frame in {attempts} tries')
+
+
 def record(path, device, fps, running):
-    zed = ZedLeft(device, '720')
-    zed.read()
+    zed, first = open_camera(device)
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'mp4v'), fps, (zed.width, zed.height))
     if not writer.isOpened():
         raise SystemExit(f'cannot write {path}')
@@ -49,7 +64,11 @@ def record(path, device, fps, running):
     start, written, checked = time.monotonic(), 0, 0.
     try:
         while True:
-            image = zed.read()
+            try:
+                image = zed.read()
+            except RuntimeError:      # one bad frame must not end the recording
+                time.sleep(.05)
+                continue
             elapsed = time.monotonic() - start
             while written < elapsed * fps:
                 writer.write(image)
@@ -71,7 +90,7 @@ def stop(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--now', type=float, metavar='SECONDS', help='record this long without waiting for a run')
-    parser.add_argument('--device', default='/dev/video0')
+    parser.add_argument('--device', help='default: the ZED, found by name')
     parser.add_argument('--fps', type=float, default=15.)
     args = parser.parse_args()
     stay_off_the_control_cores()

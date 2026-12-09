@@ -27,6 +27,7 @@ from hexfellow_deploy.robot.joints import BASE
 from hexfellow_deploy.sim.scene import build_scene
 from hexfellow_deploy.sim.scene_config import load_scene
 from hexfellow_deploy.wiping.table_sensing import MarkerDetector, MarkerLayout, camera_in_base
+from tool_log import tool_session
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = ROOT / "configs/scenes/apple_on_table.yaml"
@@ -171,7 +172,7 @@ def main():
     p.add_argument("--tag-id", type=int, default=0)
     p.add_argument("--size-m", type=float, default=0.14, help="black square edge, measured")
     p.add_argument("--seconds", type=float, default=4.0)
-    p.add_argument("--device", default="/dev/video0")
+    p.add_argument("--device", default=None)
     p = sub.add_parser("fit")
     p.add_argument("folder")
     p.add_argument("--out")
@@ -183,4 +184,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tool_session("zed_floor_calibration"):
+        main()
