@@ -11,3 +11,13 @@ contact:
   lift_m: 0.365
   table_height_m: 0.739     # re-measured 2026-12-05 (was estimated 0.75 when the lift was calibrated)
   sensed_table_height_m: null   # the head camera's reading of this same table, once recorded
+
+# Day-of values, used with a camera-sensed table (scripts/make_wipe_area.py): the hand comes down to
+#   sensed table height + height_offset_m - press_m
+# so no table height is typed in. height_offset_m and pitch_deg come from the hover test (scripts/hover_calibrate.py);
+# press_m is the planned extra push.
+# height_offset_m 0.1291: on 2026-12-05 lift 0.365 touched a table the camera read as 0.7103 m (grasp point 0.8394 m).
+wipe:
+  pitch_deg: 51.0
+  height_offset_m: 0.1291
+  press_m: 0.0

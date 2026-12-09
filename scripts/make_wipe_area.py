@@ -23,7 +23,9 @@ GRASP_AHEAD_M = .5659          # grasp point ahead of the base centre at mid-cir
 HAND_RIGHT_M = .2453           # right hand to the right of the base centre
 CHASSIS_HALF_WIDTH_M = .23
 CARRY_POSE = np.array([.5059, -.2453])
-DROP_M, HOVER_M = .104, .05    # carry to wiping height; stay this much higher until at the far row
+DROP_M, HOVER_M = .104, .05    # carry to wiping height (fixed table height); stay this much higher until at the far row
+CARRY_Z_AT_LIFT_0_M = .57837   # right hand height in the carry pose with the lift at 0 (+ the lift; same as make_park.py)
+DROP_RANGE_M = (.03, .20)      # how far the arm can come down from the carry pose and still wipe well
 PRE_GAP_M = .10                # slide sideways at least this far back, then go straight in
 APPROACH_M_S, STEP_M_S = .05, .04
 LEG_CLEARANCE_M = .05
@@ -86,7 +88,10 @@ def table_geometry(path, yaw_correct_rad=0.):
 
 def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
           circle_s=4.5, max_under_m=.11, max_sideways_m=.50, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
-          table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M):
+          table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M, drop_m=DROP_M, liftoff_m=0.,
+          hover_hold_s=None):
+    """drop_m: how far the hand comes down from the carry pose to touch the table. liftoff_m raises the pad that much
+    above touch; with hover_hold_s the plan stops there for that long instead of wiping (to measure the hover)."""
     eraser = yaml.safe_load(ERASER.read_text())
     pad_depth, pad_width = eraser['pad_size_m']
     if not abs(math.degrees(yaw_rad)) <= MAX_TABLE_YAW_DEG:
@@ -96,6 +101,8 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
         nearest = gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad))
         raise ValueError(f'The base front must start at least 0.30 m from the table at its nearer front corner (now '
                          f'{nearest:.3f} m): the arms swing up from hanging during the carry. Move back, or give --gap')
+    if not 40 <= pitch_deg <= 52:
+        raise ValueError(f'--pitch {pitch_deg:.1f} is outside 40 to 52 deg below horizontal (the wrist limits)')
     if not .02 <= radius_m <= .10:
         raise ValueError('--radius must be 0.02 to 0.10 m')
     reach = radius_m + pad_depth / 2
@@ -143,7 +150,7 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     vector = rotation.as_rotvec()
     duration = round(float(max(8., np.linalg.norm(position) / APPROACH_M_S, abs(math.degrees(yaw_rad)) / 4.)), 2)
     hand = {'type': 'line', 'by': [round(float(shift[0] + carried[0]), 5), round(float(shift[1] + carried[1]), 5),
-                                   round(-(DROP_M - HOVER_M), 5)],
+                                   round(-(drop_m - HOVER_M), 5)],
             'rotate': {'axis': [round(float(v), 6) for v in vector / np.linalg.norm(vector)],
                        'angle_deg': round(float(np.degrees(np.linalg.norm(vector))), 4)},
             'duration': duration}
@@ -154,9 +161,11 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     first_move = len(moves)
     into = forward(gaps[0]) - position[0]
     add(f'Go straight in, {-gaps[0] * 100:.0f} cm under the edge', line((into, 0.), duration=max(3., abs(into) / APPROACH_M_S)),
-        hold(2.), line((0., 0.), (0., 0., -HOVER_M - far_lift_m), 2.5), hold(.5))
+        hold(2.), line((0., 0.), (0., 0., -HOVER_M - far_lift_m + liftoff_m), 2.5), hold(.5))
     u = left_u
-    for index, (name, gap) in enumerate(zip(('far', 'middle', 'near'), gaps)):
+    if hover_hold_s is not None:
+        add(f'Hover {100 * liftoff_m:.1f} cm above touch: measure the pad', hold(hover_hold_s))
+    for index, (name, gap) in enumerate(zip(('far', 'middle', 'near'), gaps) if hover_hold_s is None else ()):
         target = right_u if index % 2 == 0 else left_u
         drift = [0.0, round(float(-(target - u)), 5), 0.0]
         circle = dict(type='circle', normal=[0, 0, 1], toward=[1, 0, 0], turns=turns, ramp=1.5,
@@ -170,7 +179,7 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
         if index < 2:
             step = gap - gaps[index + 1]                                   # negative: backing out
             add('Step out to the next row', hold(.5), line((step, 0.), duration=max(3., abs(step) / STEP_M_S)), hold(.5))
-    back = gaps[2] - EXIT_GAP_M
+    back = gaps[0 if hover_hold_s is not None else 2] - EXIT_GAP_M
     add('Lift off and back away', hold(1.), line((0., 0.), (0., 0., .08), 2.),
         line((back, 0.), duration=max(4., abs(back) / APPROACH_M_S)), hold(2.))
 
@@ -228,8 +237,9 @@ def coverage(document):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    wipe = yaml.safe_load(ERASER.read_text()).get('wipe', {})
     for name, default in (('width', .7), ('depth', .5), ('gap', .30), ('corner-right', 0.), ('radius', .08),
-                          ('creep', .03), ('circle-time', 4.5), ('max-under', .11), ('pitch', PITCH_DOWN_DEG),
+                          ('creep', .03), ('circle-time', 4.5), ('max-under', .11), ('pitch', wipe.get('pitch_deg', PITCH_DOWN_DEG)),
                           ('out-lift', OUT_LIFT_M), ('far-lift', FAR_LIFT_M)):
         parser.add_argument(f'--{name}', type=float, default=default)
     parser.add_argument('--leg-right', type=float, default=LAB_TABLE_LEG_RIGHT_M,
@@ -242,19 +252,38 @@ def main():
                         help='with --table-file, turn the sensed table about the area corner, deg counterclockwise')
     parser.add_argument('--area-right', type=float, default=LAB_AREA_RIGHT_M,
                         help="shift the area right of the film's close-left corner, m")
+    parser.add_argument('--lift', type=float, help='the lift height the run holds (m). With a sensed table this sets how far '
+                        'the hand comes down: sensed height + --height-offset - --press, instead of a fixed drop')
+    parser.add_argument('--height-offset', type=float, default=wipe.get('height_offset_m'),
+                        help='hand (grasp point) height above the sensed surface when the pad just touches, m')
+    parser.add_argument('--press', type=float, default=wipe.get('press_m', 0.), help='go this far past touch, m')
+    parser.add_argument('--liftoff', type=float, default=0., help='raise the pad this far above touch, m (hover test)')
+    parser.add_argument('--hover-hold', type=float, help='stop at the first row at --liftoff for this many seconds and do '
+                                                         'not wipe: measure the pad edges, then scripts/hover_calibrate.py')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     gap, corner_right, yaw, view = args.gap, args.corner_right, math.radians(args.yaw), None
+    drop = DROP_M + args.press       # unsensed table: the calibrated touch at the lift chosen for its height, then press
     if args.table_file:
         gap, corner_right, yaw, height, view = table_geometry(args.table_file, math.radians(args.yaw_correct))
         print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
               f'{height:.3f} m, near edge {gap:.2f} m ahead of the base front, corner {-corner_right:+.2f} m left, '
               f'turned {math.degrees(yaw):+.1f} deg')
+        if args.lift is not None and view['sensed'] and args.height_offset is not None:
+            touch = height + args.height_offset - args.press
+            drop = CARRY_Z_AT_LIFT_0_M + args.lift - touch
+            print(f'hand touches at {touch:.3f} m (sensed {height:.3f} + offset {args.height_offset:.3f} - press '
+                  f'{args.press:.3f}); comes down {100 * drop:.1f} cm from the carry pose at lift {args.lift:.3f} m')
+            if not DROP_RANGE_M[0] <= drop <= DROP_RANGE_M[1]:
+                better = touch - CARRY_Z_AT_LIFT_0_M + DROP_M
+                raise SystemExit(f'That is {100 * drop:.0f} cm down from the carry pose, outside '
+                                 f'{100 * DROP_RANGE_M[0]:.0f}-{100 * DROP_RANGE_M[1]:.0f} cm: restart with --lift {better:.3f}')
     corner_right += args.area_right
     leg_right = None if args.leg_right is None else args.leg_right - args.area_right   # from the area corner
     document = build(args.width, args.depth, gap, corner_right, leg_right, args.radius, args.creep,
                      args.circle_time, args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=view,
-                     out_lift_m=args.out_lift, far_lift_m=args.far_lift)
+                     out_lift_m=args.out_lift, far_lift_m=args.far_lift, drop_m=drop, liftoff_m=args.liftoff,
+                     hover_hold_s=args.hover_hold)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"area {args.width:.2f} x {args.depth:.2f} m, rows far/middle/near at {p['row_centres_v']} m in; chassis "
