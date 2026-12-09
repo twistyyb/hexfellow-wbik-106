@@ -19,5 +19,5 @@ contact:
 # height_offset_m 0.1291: on 2026-12-05 lift 0.365 touched a table the camera read as 0.7103 m (grasp point 0.8394 m).
 wipe:
   pitch_deg: 50.0452
-  height_offset_m: 0.1451
+  height_offset_m: 0.1466
   press_m: 0.0
