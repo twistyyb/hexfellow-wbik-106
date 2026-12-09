@@ -55,6 +55,9 @@ class TrajectoryRun:
         if options.delay_compensation:
             from hexfellow_deploy.control.base_estimate import PredictedBaseEstimate
             ik.base_estimate = PredictedBaseEstimate(options.assumed_odometry_delay_s)
+        if self.document.get('table_tracking'):
+            from hexfellow_deploy.control.table_tracking import TableAnchoredBaseEstimate
+            ik.base_estimate = TableAnchoredBaseEstimate(ik.base_estimate, **self.document['table_tracking'])
         self.follower = TrajectoryFollower(self.trajectory, options, (np.zeros(3), np.eye(3)))
         self.started_s = now_s
 
@@ -78,4 +81,5 @@ class TrajectoryRun:
 
     def report(self):
         return dict(name=self.name, duration_s=None if self.trajectory is None else self.trajectory.duration,
-                    base_reference=self.reference is not None, finished=self.finished)
+                    base_reference=self.reference is not None, finished=self.finished,
+                    table_tracking=getattr(self.ik.base_estimate, 'status', lambda: None)())
