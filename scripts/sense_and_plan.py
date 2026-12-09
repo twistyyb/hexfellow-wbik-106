@@ -127,7 +127,7 @@ def two_phase(run, args, lift, plan_args):
         print('Sensing failed from here. The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
     pending = run / 'plan_2.pending.yaml'
-    if not make_plan(run, table, lift, [*plan_args, '--home', ','.join(f'{v:.5f}' for v in home)], pending):
+    if not make_plan(run, table, lift, [*plan_args, '--home=' + ','.join(f'{v:.5f}' for v in home)], pending):
         print('No scrub plan from here (see above). The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
     if args.track_table:
