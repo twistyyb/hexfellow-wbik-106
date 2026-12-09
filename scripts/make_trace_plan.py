@@ -38,12 +38,53 @@ def resample(points, step=STEP_M):
     return np.c_[np.interp(s, arc, pts[:, 0]), np.interp(s, arc, pts[:, 1])]
 
 
-def longest_inside(points, info, margin_m=0.):
-    """(the longest run of points inside the writable area, metres of line left out). With margin_m, a point counts only
-    when a circle of that radius around it is inside too (the hand circles about the line)."""
+def contained(points, info, margin_m=0.):
+    """Which points are inside the writable area (and, with margin_m, have a circle of that radius around them inside too)."""
     inside = reach.contains(info, points)
     for angle in np.linspace(0, 2 * math.pi, 12, endpoint=False) if margin_m else ():
         inside &= reach.contains(info, points + margin_m * np.array([math.cos(angle), math.sin(angle)]))
+    return inside
+
+
+def extend_ends(line, length_m, info, margin_m=0., max_span_m=None, look_m=.04):
+    """The line carried straight on past each end, so the circles scrub the ends instead of circling round them.
+
+    The direction at an end is the line's slope over its last look_m (the spatial derivative, averaged against noise).
+    Each extension stops where it would leave the writable area, and both shrink together if the base could not slide
+    far enough to follow them (max_span_m of sideways travel)."""
+    pts = np.asarray(line, float)
+    if length_m <= 0 or len(pts) < 3:
+        return pts
+
+    def carry_on(end_first):
+        p = pts[::-1] if end_first else pts
+        along = np.r_[0., np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        far = np.flatnonzero(along[-1] - along >= look_m)         # points at least look_m back from this end
+        direction = p[-1] - p[far[-1] if len(far) else 0]
+        norm = np.linalg.norm(direction)
+        return None if norm < 1e-9 else direction / norm
+
+    ends = [(carry_on(False), pts[-1]), (carry_on(True), pts[0])]
+    for scale in (1., .8, .6, .4, .2, 0.):
+        made = []
+        for direction, origin in ends:
+            if direction is None or scale == 0.:
+                made.append(np.zeros((0, 2)))
+                continue
+            steps = np.arange(STEP_M, length_m * scale + 1e-9, STEP_M)
+            ext = origin + steps[:, None] * direction
+            ok = contained(ext, info, margin_m)
+            made.append(ext[:int(np.argmin(ok)) if not ok.all() else len(ext)])
+        whole = np.vstack([made[1][::-1], pts, made[0]])
+        if max_span_m is None or np.ptp(whole[:, 0]) <= max_span_m:
+            return whole
+    return pts
+
+
+def longest_inside(points, info, margin_m=0.):
+    """(the longest run of points inside the writable area, metres of line left out). With margin_m, a point counts only
+    when a circle of that radius around it is inside too (the hand circles about the line)."""
+    inside = contained(points, info, margin_m)
     best, start = (0, 0), None
     for i, ok in enumerate(np.r_[inside, False]):
         if ok and start is None:
@@ -336,6 +377,7 @@ def main():
     parser.add_argument('--margin', type=float, default=.02, help='rect: extra margin around the marks, m')
     parser.add_argument('--radius', type=float, default=.0512, help='circle radius, m: 64%% of the original wipe circle (0.08), 80%% of the first trace circle (0.064)')
     parser.add_argument('--advance', type=float, default=.022, help='circles: metres of line per turn')
+    parser.add_argument('--extend', type=float, default=.05, help='circles: carry the line on this far past each end (m) so the ends are scrubbed, not circled round')
     parser.add_argument('--circle-time', type=float, default=3.6, help='circles: seconds per turn')
     parser.add_argument('--amplitude', type=float, default=.025, help='half-width of the weave, m: 0.025 is 5 cm peak to peak')
     parser.add_argument('--period', type=float, default=.02, help='length of one V or circle along the line, m')
@@ -418,6 +460,10 @@ def main():
         raise SystemExit('The line is all outside the area the robot can reach (hatched on the monitor)')
     print(f'line {np.sum(np.linalg.norm(np.diff(full, axis=0), axis=1)) * 100:.0f} cm long; '
           f'{left_out * 100:.0f} cm of it is out of reach and will be left alone')
+    if args.shape == 'circle' and args.extend > 0:
+        before = len(inside)
+        inside = extend_ends(inside, args.extend, info, args.radius, args.max_sideways - .005)
+        print(f'carried the line on {100 * (len(inside) - before) * STEP_M:.0f} cm past its ends (both together) so the circles scrub them')
     view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
                            args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,

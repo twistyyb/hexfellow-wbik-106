@@ -89,7 +89,7 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
     strong = (ink > value_drop).astype(np.uint8)
     weak_level = weak_fraction * value_drop
     if strong.any():     # a bold mark lifts the bar for what may join it: creases and glare are faint next to it (run 000708)
-        weak_level = max(weak_level, .09 * float(np.median(ink[strong > 0])))
+        weak_level = max(weak_level, .12 * float(np.median(ink[strong > 0])))
     weak = (ink > weak_level).astype(np.uint8)
     count, labels = cv2.connectedComponents(weak, connectivity=8)
     touching = np.unique(labels[strong > 0])

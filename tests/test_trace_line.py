@@ -369,3 +369,15 @@ def test_a_smear_beside_the_old_line_is_not_the_old_line():
     assert result['cleared_pct'] == 100. and result['cleared_length_pct'] == 100.
     kept = dirt_map.cleared(before, before, roi)
     assert kept['cleared_pct'] == 0.
+
+
+def test_the_line_is_carried_on_past_both_ends_along_its_direction(monkeypatch):
+    line = np.c_[np.linspace(.4, .8, 201), np.full(201, .3)]       # straight, along u
+    monkeypatch.setattr(reach, 'contains', lambda info, p: np.ones(len(p), bool))      # the whole plane is writable
+    out = T.extend_ends(line, .05, None)
+    assert out[0, 0] == pytest.approx(.35, abs=.003) and out[-1, 0] == pytest.approx(.85, abs=.003)
+    assert np.allclose(out[:, 1], .3, atol=1e-6)
+    short = T.extend_ends(line, .05, None, max_span_m=.43)           # the base could slide only 43 cm: it shrinks
+    assert .4 < np.ptp(short[:, 0]) <= .43 + 1e-9
+    monkeypatch.setattr(reach, 'contains', lambda info, p: p[:, 0] < .82)               # the far end is not writable
+    assert T.extend_ends(line, .05, None)[-1, 0] < .82

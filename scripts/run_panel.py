@@ -282,7 +282,7 @@ class RunWatcher:
         key, folder, trajectory, lift, mode = source
         if key != self.key:
             self.reset(key, trajectory, lift)
-        fault, closed, log = None, False, ''
+        fault, closed, log, success, cleared = None, False, '', False, None
         if folder is not None:
             self.read_rows(folder)
             for name in ('control_final.json', 'backend_final.json'):
@@ -294,6 +294,18 @@ class RunWatcher:
                         continue
                     fault = fault or final.get('fault')
                     closed = closed or final.get('phase') in ('closed', 'fault')
+            planned_end = (folder / 'finished_by_script').exists()
+            if planned_end and str(fault or '').startswith('KeyboardInterrupt'):
+                fault = None        # the run script ended the run after its last step (an older run's report still calls it a fault)
+            try:
+                report = json.loads((folder / 'run.json').read_text())
+            except (OSError, ValueError):
+                report = {}
+            success = bool(closed and not fault and (planned_end or report.get('status') == 'finished'))
+            try:
+                cleared = json.loads((folder / 'verification.json').read_text()).get('cleared_pct')
+            except (OSError, ValueError):
+                cleared = None
             logfile = Path(f'{folder}.log')
             if logfile.exists() and self.rows == 0:
                 log = logfile.read_text(errors='replace')
@@ -337,7 +349,7 @@ class RunWatcher:
                 base_command=(row.get('reference') or {}).get('base_velocity_body'),
                 hand=self.hand_trail[-1] if self.hand_trail else None, hand_speed=self.hand_speed,
                 trail=self.trail[::max(1, len(self.trail) // 400)], hand_trail=self.hand_trail[::max(1, len(self.hand_trail) // 600)],
-                fault=fault, closed=closed)
+                fault=fault, closed=closed, success=success, cleared_pct=cleared)
 
     def snapshot(self):
         with self.lock:
@@ -396,7 +408,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px}canvas{background:#181818;border:1px solid #333;width:100%}
 .stage{padding:6px 8px;margin:3px 0;border-radius:4px;background:#222}.done{color:#8b8}.now{background:#2a4d7a;font-weight:600}
 .bar{height:22px;background:#222;border-radius:4px;overflow:hidden}.fill{height:100%;background:#4a9;width:0;transition:width .3s}
-.fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse;margin-top:8px}td{padding:2px 10px 2px 0}
+.ok{background:#1f5c36;color:#d8ffe5;padding:8px;border-radius:4px;margin:8px 0;font-weight:600}.fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse;margin-top:8px}td{padding:2px 10px 2px 0}
 .big{font-size:22px;margin:6px 0}.wait{background:#5a4a12;color:#ffd866;padding:6px 8px;border-radius:4px;margin:4px 0;display:none;font-weight:600}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
 <div class=key><span style=color:#6cf>&#9473; planned hand</span><span style=color:#f9c46b>&#9473; planned base</span>
@@ -436,12 +448,12 @@ async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
 if(!s.plan){planKey=null;planData=null}else if(planKey!==s.key){let p=await(await fetch('/plan')).json();if(p){p.hand=p.hand.filter((q,i)=>i%2==0);p.base=p.base.filter((q,i)=>i%2==0);planKey=s.key;planData=p}}s.plan=planData;
 if(s.overlay){let o=$('overlay'),u='/overlay.jpg?'+s.overlay;if(o.dataset.u!==u){o.src=u;o.dataset.u=u}o.style.display='block'}else $('overlay').style.display='none';
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
-$('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
+$('now').textContent=s.fault?'FAULT':s.success?'Completed! Finished with no faults':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
 $('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
 $('wait').style.display=s.waiting?'block':'none';$('wait').textContent=s.waiting?'\u23F8 '+s.waiting:'';
 $('ofill').style.display=s.overall==null?'none':'block';$('ofill').style.width=(s.overall==null?0:100*s.overall)+'%';$('opct').textContent=s.overall==null?'':`whole job ${(100*s.overall).toFixed(0)}%`;
 $('pct').textContent=s.progress==null?(s.overall!=null?'':`trajectory ${f(s.duration_s,0)} s`):`${(100*s.progress).toFixed(0)}%  (${f(s.time_s,0)} / ${f(s.duration_s,0)} s)`;
-$('fault').innerHTML=s.fault?`<div class=fault>${s.fault}</div>`:(s.closed?'<div class=stage>Run closed</div>':'')+(s.plan_error?`<div class=fault>${s.plan_error}</div>`:'');
+$('fault').innerHTML=s.fault?`<div class=fault>${s.fault}</div>`:(s.success?`<div class=ok>&#10003; Success: the run finished with no faults${s.cleared_pct!=null?` &middot; ${s.cleared_pct.toFixed(0)}% of the marked area cleared`:''}</div>`:s.closed?'<div class=stage>Run closed</div>':'')+(s.plan_error?`<div class=fault>${s.plan_error}</div>`:'');
 $('stages').innerHTML=s.stages.map((g,i)=>`<div class="stage ${i<s.current?'done':''} ${i==s.current?'now':''}">${i<s.current?'&#10003; ':''}${g.label}${g.start_s!=null?` <small>(${g.start_s.toFixed(0)}-${g.end_s==null?'':g.end_s.toFixed(0)} s)</small>`:''}</div>`).join('');
 let v=s.body_velocity;let n=[['Lift height',f(s.lift_m,3)+' m'],['Base speed',v?(Math.hypot(v[0],v[1])*100).toFixed(1)+' cm/s':'-'],
 ['Hand speed',s.hand_speed==null?'-':(s.hand_speed*100).toFixed(1)+' cm/s'],['Hand height',s.hand?f(s.hand[2])+' m':'-'],
