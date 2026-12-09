@@ -60,9 +60,19 @@ def detector(config):
     return cv2.aruco.CharucoDetector(make_board(config))
 
 
+def find_zed():
+    """The ZED's video node, by its USB id: /dev/video0 is whichever camera enumerated first, and after a reboot or
+    re-plug another camera (the Arducam) can take it."""
+    nodes = sorted(Path("/dev/v4l/by-id").glob("*ZED*-video-index0"))
+    if not nodes:
+        print("No ZED found under /dev/v4l/by-id; using /dev/video0", flush=True)
+    return str(nodes[0].resolve()) if nodes else "/dev/video0"
+
+
 class ZedLeft:
-    """The ZED's left image over USB at one of MODES."""
-    def __init__(self, device="/dev/video0", mode="1080"):
+    """The ZED's left image over USB at one of MODES. device=None finds the ZED by its USB id."""
+    def __init__(self, device=None, mode="1080"):
+        device = device or find_zed()
         self.device, (self.width, self.height) = device, MODES[mode]
         self.cap = cv2.VideoCapture(device)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * self.width)
@@ -207,7 +217,7 @@ def main():
     sub.add_parser("board").add_argument("out")
     p = sub.add_parser("capture")
     p.add_argument("out")
-    p.add_argument("--device", default="/dev/video0")
+    p.add_argument("--device", default=None)
     p.add_argument("--mode", choices=MODES, default="1080")
     p.add_argument("--count", type=int, default=30)
     p.add_argument("--min-corners", type=int, default=12)

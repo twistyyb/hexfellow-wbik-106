@@ -50,7 +50,7 @@ def main():
     parser.add_argument("--height-offset-m", type=float, help="added to the sensed height; default: the extrinsic's")
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--out", default="runs/sensed_table.yaml")
-    parser.add_argument("--device", default="/dev/video0")
+    parser.add_argument("--device", default=None)
     a = parser.parse_args()
     path = Path(a.extrinsics) if a.extrinsics else sorted(BOARD_FILE.parent.glob("zed_raw_left_floor_extrinsics_*.json"))[-1]
     extrinsics = json.loads(path.read_text())

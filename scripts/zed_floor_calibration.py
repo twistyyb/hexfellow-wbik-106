@@ -171,7 +171,7 @@ def main():
     p.add_argument("--tag-id", type=int, default=0)
     p.add_argument("--size-m", type=float, default=0.14, help="black square edge, measured")
     p.add_argument("--seconds", type=float, default=4.0)
-    p.add_argument("--device", default="/dev/video0")
+    p.add_argument("--device", default=None)
     p = sub.add_parser("fit")
     p.add_argument("folder")
     p.add_argument("--out")
