@@ -139,7 +139,7 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
 
 def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
                 period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
-                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.), hand_offset=(0., 0.)):
+                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.), hand_offset=(0., 0.), arms_up=False):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area).
     hand_offset: the hand starts this far (x forward, y left, in the base frame) from the carry pose, e.g. held back so the
     camera sees the sheet."""
@@ -165,7 +165,7 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
     B0, P0 = base[0], hand[0]
     gap0 = -(B0[1] + W.FRONT_M)
     pre = max(W.PRE_GAP_M, gap0)
-    if gap_m - W.CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) < .30 - 1e-9:
+    if not arms_up and gap_m - W.CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) < .30 - 1e-9:
         raise ValueError('The base front must start at least 0.30 m from the table: move back, or give --gap')
     from scipy.interpolate import CubicSpline    # the curve the runtime will follow, so its real turns set the speed
     curve = CubicSpline(hand_arc, hand, bc_type='natural')
@@ -344,6 +344,7 @@ def main():
     parser.add_argument('--width', type=float, default=.7)
     parser.add_argument('--depth', type=float, default=.5)
     parser.add_argument('--gap', type=float, default=.30)
+    parser.add_argument('--arms-up', action='store_true', help='the arms are already raised (the plan after the drive in): skip the 0.30 m swing-up clearance')
     parser.add_argument('--area-right', type=float, default=W.LAB_AREA_RIGHT_M)
     parser.add_argument('--leg-right', type=float, default=W.LAB_TABLE_LEG_RIGHT_M,
                         help='right leg inner face, m right of the film corner')
@@ -381,7 +382,7 @@ def main():
     if args.shape == 'hover':       # no marks needed: hold the pad above the table at the first row, to measure the hover from here
         document = W.build(.30, .20, gap, corner_right + .30, leg_u - .30 if leg_u is not None else None, .08, .03, args.circle_time,
                            args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=table_view, drop_m=drop, v0_m=.15,
-                           home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold, hand_offset=(-args.retract, 0.))
+                           home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold, hand_offset=(-args.retract, 0.), arms_up=args.arms_up)
         Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
         return print(f'hover test: the pad holds {1000 * args.liftoff:.0f} mm above where the plan expects it to touch for {args.hover_hold:.0f} s')
     view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
@@ -420,7 +421,7 @@ def main():
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
                            args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,
                            args.radius, args.advance, args.circle_time,
-                           tuple(float(v) for v in args.home.split(',')), (-args.retract, 0.))
+                           tuple(float(v) for v in args.home.split(',')), (-args.retract, 0.), args.arms_up)
     document['plan']['left_out_m'] = round(float(left_out), 3)
     if found is not None:
         # The real frame the plan was made from, with the planned centre line in red, the whole detected line in
@@ -449,7 +450,7 @@ def rect_plan(args, view, info, found, ink, gap, corner_right, yaw, leg_u, drop,
     home = tuple(float(v) for v in args.home.split(','))
     document = W.build(width, depth, gap, corner_right + u_lo, None if leg_u is None else leg_u - u_lo, args.rect_radius,
                        args.rect_creep, args.circle_time, args.max_under, pitch_deg=args.pitch, yaw_rad=yaw,
-                       table_view=table_view, drop_m=drop, v0_m=v_lo, home=home, hand_offset=(-args.retract, 0.))
+                       table_view=table_view, drop_m=drop, v0_m=v_lo, home=home, hand_offset=(-args.retract, 0.), arms_up=args.arms_up)
     area = document['area_view']
     area['reach'] = view['reach']
     if 'dirt' in view:

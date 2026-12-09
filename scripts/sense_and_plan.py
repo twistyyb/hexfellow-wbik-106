@@ -138,7 +138,7 @@ def two_phase(run, args, lift, plan_args):
         near['table']['surface_height_m'] = far['table']['surface_height_m']
         table.write_text(_yaml.safe_dump(near, sort_keys=False))
     pending = run / 'plan_2.pending.yaml'
-    if not make_plan(run, table, lift, [*plan_args, '--home=' + ','.join(f'{v:.5f}' for v in home)], pending):
+    if not make_plan(run, table, lift, [*plan_args, '--arms-up', '--home=' + ','.join(f'{v:.5f}' for v in home)], pending):
         print('No scrub plan from here (see above). The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
     plan = yaml.safe_load(pending.read_text())

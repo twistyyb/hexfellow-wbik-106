@@ -109,8 +109,9 @@ def touch_drop(height_m, sensed, lift, offset, press):
 def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
           circle_s=4.5, max_under_m=.11, max_sideways_m=.50, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
           table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M, drop_m=DROP_M, liftoff_m=0.,
-          hover_hold_s=None, v0_m=0., rows=None, home=None, row_spacing_m=ROW_SPACING_M, hand_offset=(0., 0.)):
-    """v0_m: the area's near edge is this far in from the table edge (a rectangle drawn on the sheet, not the whole
+          hover_hold_s=None, v0_m=0., rows=None, home=None, row_spacing_m=ROW_SPACING_M, hand_offset=(0., 0.), arms_up=False):
+    """arms_up: the arms are already raised (a second plan, after the drive in), so the 0.30 m swing-up clearance does not apply.
+    v0_m: the area's near edge is this far in from the table edge (a rectangle drawn on the sheet, not the whole
     film); rows: how many rows of circles (default: as many as the depth needs, three for the usual 0.5 m); home: (x, y, yaw)
     to return to instead of the plan start. drop_m: how far the hand comes down from the carry pose to touch the table. liftoff_m raises the pad that much
     above touch; with hover_hold_s the plan stops there for that long instead of wiping (to measure the hover)."""
@@ -119,7 +120,7 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     if not abs(math.degrees(yaw_rad)) <= MAX_TABLE_YAW_DEG:
         raise ValueError(f'The table is turned {math.degrees(yaw_rad):.0f} deg: square the robot to it within '
                          f'{MAX_TABLE_YAW_DEG:.0f} deg')
-    if not gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) >= .30 - 1e-9:
+    if not arms_up and not gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) >= .30 - 1e-9:
         nearest = gap_m - CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad))
         raise ValueError(f'The base front must start at least 0.30 m from the table at its nearer front corner (now '
                          f'{nearest:.3f} m): the arms swing up from hanging during the carry. Move back, or give --gap')

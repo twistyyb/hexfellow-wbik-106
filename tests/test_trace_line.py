@@ -337,3 +337,13 @@ def test_a_follow_up_plan_is_drawn_where_the_run_stands():
     plain = P.plan(document, .365)
     moved = P.plan(dict(document, origin_odom=[.3, .1, 0.]), .365)
     assert np.allclose(np.array(moved['hand'])[:, 1] - np.array(plain['hand'])[:, 1], .3, atol=1e-3)
+
+
+def test_arms_up_skips_the_swing_up_clearance():
+    """Run 003436: after the drive in the robot stood 0.298 m from the table, and the plan refused for a carry swing that
+    is already over. The first plan still needs the clearance; the one made with the arms up does not."""
+    line = np.array([[.35, -.1 + .01 * i] for i in range(20)])
+    view = dict(VIEW)
+    with pytest.raises(ValueError, match='0.30 m'):
+        T.build_trace(line, view, gap_m=.29, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle')
+    T.build_trace(line, view, gap_m=.29, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle', arms_up=True)
