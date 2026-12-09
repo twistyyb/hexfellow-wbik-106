@@ -56,7 +56,10 @@ def carry_pose(lift_m):
 def gripper_events(document):
     """[(trajectory time, 'open' | 'close')] from the left segments' gripper tags."""
     events, t = [], 0.
-    for segment in document['hands']['left']:
+    left = (document.get('hands') or {}).get('left', 'hold')
+    if isinstance(left, str):        # 'hold': no gripper job (the approach plan of a two-plan run)
+        return events
+    for segment in left:
         if 'gripper' in segment:
             events.append((round(t, 3), segment['gripper']))
         t += segment['duration']

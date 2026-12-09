@@ -50,3 +50,20 @@ def test_a_block_too_close_to_the_start_or_off_the_line_is_refused():
     document, _ = plan()
     with pytest.raises(ValueError):
         S.add_pick_and_place(document, object_xy=(5., 5.))
+
+
+def test_the_grasp_is_at_the_tubes_height_and_tilt_not_the_bottles():
+    document, _ = plan()
+    pick = document['pick']
+    assert pick['object_top_m'][2] == pytest.approx(.7303 + .09, abs=1e-3)       # the tube: 9 cm, not the bottle's 21.5
+    assert pick['tilt_deg'] == 75.
+
+
+def test_the_right_pad_lifts_only_a_hand_span_over_the_tube():
+    document, _ = plan()
+    lifts = [s['by'][2] for s in document['hands']['right'] if s['type'] == 'line' and 'by' in s and s['by'][2] > .1 and s['duration'] == S.RIGHT_LIFT_S]
+    assert lifts and max(lifts) == pytest.approx(.09 + S.RIGHT_CLEAR_M, abs=1e-3) and max(lifts) < .17
+
+
+def test_gripper_events_of_a_plan_whose_left_hand_just_holds_is_empty():
+    assert pw.gripper_events({'hands': {'left': 'hold', 'right': []}}) == []

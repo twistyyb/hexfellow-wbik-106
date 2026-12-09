@@ -36,8 +36,8 @@ STALE_S = 1.0       # no new control rows this long: the run has stopped
 class RunLog:
     """Newest trajectory time and end state of a run, from its control.jsonl and control_final.json."""
 
-    def __init__(self, folder):
-        self.folder, self.offset = Path(folder), 0
+    def __init__(self, folder, name=None):
+        self.folder, self.offset, self.name = Path(folder), 0, name     # name: follow only the trajectory of this name (a run with two plans)
         self.time_s, self.finished, self.fault, self.row_at = None, False, None, None
 
     def poll(self):
@@ -63,6 +63,8 @@ class RunLog:
             try:
                 progress = json.loads(line).get('diagnostic', {}).get('trajectory') or {}
             except ValueError:
+                continue
+            if self.name is not None and progress.get('name') != self.name:
                 continue
             if progress.get('time_s') is not None:
                 self.time_s = progress['time_s']
@@ -158,13 +160,29 @@ def main():
         folder = next_run(a.runs, since)
         invocation = json.loads((folder / "invocation.json").read_text())
         trajectory = Path(invocation["workspace"]) / invocation["trajectory"]
+        two_plans = invocation["trajectory"] == "sense" or trajectory.name == "plan.yaml"
         if not trajectory.exists():
             print(f"{f.name}: waiting for {trajectory.name} (a sensed run plans after the lift)", flush=True)
-        while not trajectory.exists():
+        document, said = None, False
+        while document is None:
             if (folder / "abort").exists() or (folder / "control_final.json").exists():
-                raise SystemExit(f"{f.name}: the run ended before its plan; gripper still open")
+                raise SystemExit(f"{f.name}: the run ended before its pick plan; gripper still open")
+            plans = []
+            for path in (trajectory, folder / "plan_2.yaml"):
+                if path.exists():
+                    try:
+                        plans.append(yaml.safe_load(path.read_text()))
+                    except yaml.YAMLError:
+                        pass                                     # half written: read it again next time
+            picks = [d for d in plans if isinstance(d, dict) and gripper_events(d)]
+            if picks:
+                document = picks[-1]
+            elif plans and not two_plans:
+                document = plans[0]                             # a plan with no pick tags: refused below
+            elif plans and not said:
+                print(f"{f.name}: the first plan has no pick; waiting for plan_2.yaml (the scrub with the pick, after GO 1)", flush=True)
+                said = True
             time.sleep(0.2)
-        document = yaml.safe_load(trajectory.read_text())
         events = gripper_events(document)
         hold_s = (document.get("pick") or {}).get("contact_s")
         log("run", folder=folder.name, trajectory=document.get("name"), events=events, contact_s=hold_s)
@@ -172,7 +190,7 @@ def main():
             log("refused", why=f"no pick tags, or the hold {hold_s} s is over --grip-max-s {a.grip_max_s:g} - "
                 f"{GRIP_SPARE_S:g}: the gripper stays open")
             events = []
-        run = RunLog(folder)
+        run = RunLog(folder, document.get("name") if two_plans else None)
         opening, closed_at, felt, lost_at, index, last_print = a.open_deg, None, False, None, 0, 0.0
         while g.state != driver.FAULT:
             run.poll()

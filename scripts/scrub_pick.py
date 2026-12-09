@@ -32,7 +32,8 @@ PLACE_S = pw.APPROACH_S + pw.DESCEND_S + pw.RELEASE_S + pw.BACK_OFF_S + pw.HOME_
 # the left hand's good spot for an object, from Liam's robot picks (scripts/make_pick_place.py): the object this far ahead of and
 # beside the left shoulder, never past MAX_AHEAD (0.71 m tracked 66 mm short in sim); a few cm of slack either way
 IDEAL_AHEAD_M, IDEAL_BESIDE_M, MAX_AHEAD_M, SLACK_M = place.REACH_AHEAD_M, place.REACH_BESIDE_M, place.MAX_REACH_AHEAD_M, .05
-RIGHT_CLEAR_M, RIGHT_LIFT_S = .10, 4.         # the right pad crosses this far above the object's top
+RIGHT_CLEAR_M, RIGHT_LIFT_S = .07, 4.         # the right pad crosses this far above the object's top
+TUBE_TOP_M = .09                              # the grey tube's top above the table (detect_object_zed.OBJECTS['tube']); the bottle is 0.215
 THIN = 4                                      # keep every 4th path point: the runtime reads the plan file slowly
 SLIDE_SPEED_M_S = .05
 SETTLE_S = place.SETTLE_S
@@ -81,7 +82,7 @@ def _mirror(segment, psi, left_rel):
 
 
 def add_pick_and_place(document, object_xy=None, at_fraction=None, lift_m=.365, table_height_m=.7303,
-                       object_height_m=pw.BOTTLE_TOP_M, tilt_deg=None, depth_m=place.DEPTH_M, correction_m=place.HAND_CORRECTION_M,
+                       object_height_m=TUBE_TOP_M, tilt_deg=None, depth_m=place.DEPTH_M, correction_m=place.HAND_CORRECTION_M,
                        clear_m=.17, grip_max_s=120.):
     """Add the left hand's pick-up and put-down to a scrub plan, in place. The object (its top is object_height_m above the table)
     is at object_xy (forward, left, m, from where the base starts) or, with at_fraction, that far along the line. The pick runs
@@ -91,7 +92,7 @@ def add_pick_and_place(document, object_xy=None, at_fraction=None, lift_m=.365, 
     if len(paths) != 1:
         raise ValueError('a pick needs exactly one wipe path in the plan')
     k = paths[0]
-    tilt_deg = tilt_deg or (pw.TALL_TILT_DEG if object_height_m > .10 else pw.LOW_TILT_DEG)
+    tilt_deg = tilt_deg or place.TILT_DEG        # 75, as the pick-and-place that worked on the robot (not make_pick_wipe's height rule)
     hand_offset = np.array((document.get('plan') or {}).get('hand_offset') or (0., 0.))
     carry_l, carry_rotation = pw.carry_pose(lift_m)
     left_rel = carry_l[:2].copy()

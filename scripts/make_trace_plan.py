@@ -389,7 +389,7 @@ def main():
     parser.add_argument('--pick-fraction', type=float, help='circle: a block sits this fraction (0-1) of the way along the line, counted in the direction the scrub '
                         'goes (always toward the left): the left hand picks it up before the scrub reaches it and puts it back after (scripts/scrub_pick.py)')
     parser.add_argument('--pick-object', type=float, nargs=2, metavar=('FORWARD', 'LEFT'), help='... or the block is here, m from where the base starts this plan (on the line)')
-    parser.add_argument('--pick-height', type=float, default=None, help="the block's top above the table, m (default: Liam's bottle, 0.215)")
+    parser.add_argument('--pick-height', type=float, default=.09, help="the block's top above the table, m (the grey tube: 0.09; the bottle: 0.215)")
     parser.add_argument('--arms-up', action='store_true', help='the arms are already raised (the plan after the drive in): skip the 0.30 m swing-up clearance')
     parser.add_argument('--area-right', type=float, default=W.LAB_AREA_RIGHT_M)
     parser.add_argument('--leg-right', type=float, default=W.LAB_TABLE_LEG_RIGHT_M,
@@ -483,7 +483,7 @@ def main():
     block_uv = None
     if picking:
         import scrub_pick
-        options = {} if args.pick_height is None else dict(object_height_m=args.pick_height)
+        options = dict(object_height_m=args.pick_height)
         try:
             done = scrub_pick.add_pick_and_place(document, object_xy=args.pick_object, at_fraction=args.pick_fraction,
                                                  lift_m=args.lift or .365, table_height_m=height, **options)
