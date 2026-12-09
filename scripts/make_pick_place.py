@@ -30,6 +30,8 @@ START_GAP_M, END_GAP_M = .30, .05       # base front to the table edge: at the c
 REACH_AHEAD_M, REACH_BESIDE_M = .55, -.03   # object from the left shoulder after driving in (the robot pick, 2026-12-08)
 MAX_YAW_DEG = 10.
 DEPTH_M = .02    # fingertip centre below the top: at 1 cm the tube slipped out of the grip (2026-12-08)
+HAND_CORRECTION_M = (.06, .076)   # forward, up: the left hand landed 6 cm short and 7.6 cm low of the model at the
+#   75 deg hover, lift 0.365 (ruler, 2026-12-08 23:47; robot_sensed_area_20261208_234556)
 TILT_DEG = 75.   # nearly level: tracks 1.5 mm in sim (50 deg: 17 mm sag), housing 4.8 cm over the table at 2 cm depth
 
 
@@ -49,14 +51,14 @@ def approach(table, top, lift_m):
     return float(forward), float(top[1] - shoulder_y - REACH_BESIDE_M)
 
 
-def build(object_top, lift_m, drive_xy=(0., 0.), tilt_deg=TILT_DEG, depth_m=DEPTH_M,
+def build(object_top, lift_m, drive_xy=(0., 0.), tilt_deg=TILT_DEG, depth_m=DEPTH_M, correction_m=HAND_CORRECTION_M,
           lift_by_m=pw.LIFT_M, hold_s=10., table_height_m=None, grip_max_s=120.):
     """object_top: the object's top centre (odometry frame, m). drive_xy: base drive in before the pick and back out
     after. table_height_m: for the clearance check only."""
     top = np.asarray(object_top, float)
     side = np.array([0., drive_xy[1], 0.])
     home, grasp, rotate, unrotate, pad = pw.grasp_plan(top - side, lift_m, drive_xy[0], tilt_deg, depth_m, table_height_m)
-    home, pad = home + side, pad + side
+    home, pad = home + side, pad + side + [correction_m[0], 0., correction_m[1]]   # aim where the real hand lands
     place = pad + [0., 0., pw.PLACE_ABOVE_M]
     drive_s = round(max(4., math.hypot(*drive_xy) / wipe.APPROACH_SPEED_M_S), 1)
     drive_in = [pw._hold(2.), dict(type='line', by=[drive_xy[0], drive_xy[1], 0.], duration=drive_s)]
@@ -109,6 +111,8 @@ def main():
     parser.add_argument('--depth', type=float, default=DEPTH_M, help='fingertip centre below the object top, m')
     parser.add_argument('--lift-by', type=float, default=pw.LIFT_M, help='how far the object is lifted, m')
     parser.add_argument('--hold-s', type=float, default=10.)
+    parser.add_argument('--correction', type=float, nargs=2, default=HAND_CORRECTION_M, metavar=('FORWARD', 'UP'),
+                        help='aim the left hand this much further forward and higher than the model, m (measured on a hover)')
     parser.add_argument('--grip-max-s', type=float, default=120.)
     parser.add_argument('--output', required=True)
     a = parser.parse_args()
@@ -121,7 +125,7 @@ def main():
         top = [*a.object, a.table_height + (a.object_height or pw.BOTTLE_TOP_M)]
     lift = a.lift if a.lift is not None else wipe.lift_for_table(a.table_height)[0]
     drive = approach(yaml.safe_load(Path(a.table).read_text()), top, lift) if a.table else (0., 0.)
-    document = build(top, lift, drive, a.tilt, a.depth, a.lift_by, a.hold_s, table_height_m=round(a.table_height, 4),
+    document = build(top, lift, drive, a.tilt, a.depth, tuple(a.correction), a.lift_by, a.hold_s, table_height_m=round(a.table_height, 4),
                      grip_max_s=a.grip_max_s)
     Path(a.output).write_text(yaml.safe_dump(document, sort_keys=False))
     events = ', '.join(f'{kind} at {t:.1f} s' for t, kind in pw.gripper_events(document))
