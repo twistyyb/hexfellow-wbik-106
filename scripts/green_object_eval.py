@@ -1,4 +1,4 @@
-"""Score the green bottle / lime cap detector (scripts/detect_object_zed.py `locate`) on rendered head-camera images.
+"""Score the grey tube / green bottle / lime cap detector (scripts/detect_object_zed.py `locate`) on rendered head-camera images.
 
     .venv/bin/python scripts/green_object_eval.py runs/green_object [--layouts 4] [--save-images] [--save-frame]
 
@@ -35,7 +35,9 @@ from hexfellow_deploy.wiping.obstacles import cube_assemblies, random_cube_posit
 from hexfellow_deploy.wiping.table import TABLE_CONFIG, table_entity
 
 CLEAR, GREEN, LIME = "0.85 0.9 0.9 0.25", "0.45 0.7 0.2 1", "0.6 0.9 0.1 1"   # hues 45 and 41 of 180
+GREY = "0.5 0.51 0.53 1"   # IMG_6016's tube, stood closed end up
 GEOMS = {
+    "tube": [(.03, 0., .09, GREY)],
     "bottle": [(.0325, 0., .02, CLEAR), (.0325, .02, .16, GREEN), (.025, .16, .185, CLEAR), (.0145, .185, .197, CLEAR),
                (.015, .197, .215, LIME)],
     "cap": [(.015, 0., .018, LIME)],

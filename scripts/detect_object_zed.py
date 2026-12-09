@@ -1,16 +1,17 @@
-"""Find the green tea bottle, its lime cap alone, or a cube (--size, --hsv for its colour), on the table with the ZED head camera, for the left-hand pick.
+"""Find the grey printed tube (the demo object, closed end up), the green tea bottle, its lime cap alone, or a cube (--size, --hsv), on the table with the ZED head camera, for the left-hand pick.
 
-    .venv/bin/python scripts/detect_object_zed.py --table runs/sensed_table.yaml --lift-m 0.422 --object bottle
+    .venv/bin/python scripts/detect_object_zed.py --table runs/sensed_table.yaml --lift-m 0.422 --surface-height-m 0.739
 
 Run right after scripts/sense_table_zed.py with the robot, lift and arms unmoved: the table description it wrote is
 in the base frame at that pose (the odometry origin), and so is the output. Opens only the camera (/dev/video*).
 
-Each undistorted frame goes through `wiping.mono_objects.detect_boxes` with the green HSV range: a table cell is the
-object's if its points at the bottom and top of the object's opaque green band both image onto green. For an upright
+Each undistorted frame goes through `wiping.mono_objects.detect_boxes` with the object's HSV range (grey for the tube, green
+otherwise): a table cell is the object's if its points at the bottom and top of the object's band both image onto
+that colour. For the tube, stood upside down (closed end up: its open inside is darker and bluer), the band is the lower two thirds of its wall (the lit top face is brighter); for an upright
 bottle the band is the green body above the clear base and below the clear shoulder, and its centre is the cap's;
 for the cap alone it is the whole cap. The largest detection of each frame is kept (for
 the bottle, the cap seen past the body can add a smaller one farther away), and the median over frames is written to --out as the cap's top centre (the grasp point) with a confidence:
-the fraction of frames with a detection times the median fill. --out's .jpg shows the last frame annotated, and its _mask.jpg the green pixels (GREEN_HSV) in magenta, to check the
+the fraction of frames with a detection times the median fill. --out's .jpg shows the last frame annotated, and its _mask.jpg the pixels in the HSV range in magenta, to check the
 thresholds on the real camera.
 --image reads one raw frame from a file instead of the camera (offline checks, sim frames).
 """
@@ -30,7 +31,9 @@ from hexfellow_deploy.wiping.mono_objects import (GREEN_HSV, MonoParameters, _re
                                                   table_in_camera)
 from hexfellow_deploy.wiping.object_detection import table_to_base
 
+GREY_HSV = ((0, 0, 45), (180, 40, 140))   # IMG_6016: tube S 6-23, V 83-104; wood table S >= 57; paper V >= 150
 OBJECTS = {
+    "tube": dict(band_m=(0.005, 0.06), cap_top_m=0.09, diameter_m=0.06, min_area_m2=12e-4, hsv=GREY_HSV),
     "bottle": dict(band_m=(0.03, 0.15), cap_top_m=0.215, diameter_m=0.065, min_area_m2=15e-4),
     "cap": dict(band_m=(0.0, 0.018), cap_top_m=0.018, diameter_m=0.03, min_area_m2=3e-4),
 }
@@ -40,6 +43,11 @@ def cube(size_m):
     return dict(band_m=(0.0, size_m), cap_top_m=size_m, diameter_m=size_m, min_area_m2=.3 * size_m ** 2)
 
 
+def tube(diameter_m, height_m):
+    return dict(OBJECTS["tube"], band_m=(0.005, 2 * height_m / 3), cap_top_m=height_m, diameter_m=diameter_m,
+                min_area_m2=.35 * diameter_m ** 2)
+
+
 def table_in_base(description):
     """The table description's table, read with the base at the odometry origin."""
     table = description["table"]
@@ -47,10 +55,11 @@ def table_in_base(description):
                 surface_height_m=table["surface_height_m"])
 
 
-def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ignore_px=None, spec=None, hsv=GREEN_HSV):
+def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ignore_px=None, spec=None, hsv=None):
     """Green objects in one undistorted image, largest first: `detect_boxes` dicts plus grasp_base, the cap's top
     centre in the base frame. markers: the table description's markers section."""
     spec = spec or OBJECTS[kind]
+    hsv = hsv or spec.get("hsv", GREEN_HSV)
     bottom, top = band_m or spec["band_m"]
     params = MonoParameters(foreground_hsv=hsv, min_area_m2=spec["min_area_m2"], max_side_m=3 * spec["diameter_m"],
                             min_fill=.6, plane_step_m=.02)
@@ -86,11 +95,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", required=True, help="table description from scripts/sense_table_zed.py")
     parser.add_argument("--lift-m", type=float, required=True, help="the lift position the robot reports now")
-    parser.add_argument("--object", choices=[*OBJECTS, "cube"], default="bottle")
-    parser.add_argument("--size", type=float, help="cube side, m (--object cube)")
+    parser.add_argument("--object", choices=[*OBJECTS, "cube"], default="tube")
+    parser.add_argument("--size", type=float, nargs="+", help="cube side, or tube diameter and height, m (tube default "
+                        "0.06 0.09, estimated from a photo: measure it)")
     parser.add_argument("--hsv", type=int, nargs=6, metavar=("H", "S", "V", "H", "S", "V"),
-                        help="OpenCV HSV range (H 0-180) of the object's colour; default green")
-    parser.add_argument("--band-m", type=float, nargs=2, help="bottom and top of the opaque green band above the table")
+                        help="OpenCV HSV range (H 0-180) of the object's colour; default grey for the tube, else green")
+    parser.add_argument("--band-m", type=float, nargs=2, help="bottom and top of the object's coloured band above the table")
     parser.add_argument("--surface-height-m", type=float, help="tape-measured table height, instead of the sensed one")
     parser.add_argument("--extrinsics", help="default: the newest zed_raw_left_floor_extrinsics_*.json")
     parser.add_argument("--intrinsics", help="default: the newest zed_raw_left_intrinsics_*.json")
@@ -99,10 +109,11 @@ def main():
     parser.add_argument("--device", default="/dev/video0")
     parser.add_argument("--image", help="a raw left frame (BGR image file) instead of the camera")
     a = parser.parse_args()
-    if (a.object == "cube") != (a.size is not None):
-        parser.error("--size goes with --object cube, and is required for it")
-    spec = cube(a.size) if a.object == "cube" else OBJECTS[a.object]
-    hsv = (tuple(a.hsv[:3]), tuple(a.hsv[3:])) if a.hsv else GREEN_HSV
+    sizes = {"cube": 1, "tube": 2}
+    if a.size and len(a.size) != sizes.get(a.object) or a.object == "cube" and not a.size:
+        parser.error("--size: one value (side) for --object cube, two (diameter height) for --object tube")
+    spec = cube(*a.size) if a.object == "cube" else tube(*a.size) if a.size else OBJECTS[a.object]
+    hsv = (tuple(a.hsv[:3]), tuple(a.hsv[3:])) if a.hsv else spec.get("hsv", GREEN_HSV)
     path = Path(a.extrinsics) if a.extrinsics else sorted(BOARD_FILE.parent.glob("zed_raw_left_floor_extrinsics_*.json"))[-1]
     base_mount, _ = RobotModel().at(a.lift_m)
     base_camera = base_mount @ np.array(json.loads(path.read_text())["T_mount_from_camera"])
