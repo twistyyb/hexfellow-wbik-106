@@ -60,6 +60,7 @@ for candidate in 8080 8081 8082 8083 8084; do
   if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then
     # A panel started before the code last changed cannot read newer plans (it showed nothing): restart it.
     started=$(curl -s -m 2 localhost:$candidate/started || echo 0)
+    case $started in ''|*[!0-9.]*) started=0 ;; esac      # a panel too old to answer /started (it sends a page) is stale too
     if [ -n "$(find scripts/run_panel.py src/hexfellow_deploy -name '*.py' -newermt "@${started:-0}" 2>/dev/null | head -n 1)" ]; then
       echo "Panel on $candidate predates the current code: restarting it"
       pkill -f "run_panel.py --runs runs --port $candidate" || true
