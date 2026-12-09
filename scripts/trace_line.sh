@@ -15,7 +15,7 @@ lift= plan=()
 while [ $# -gt 0 ]; do
   case $1 in
     --lift) lift=$2 ;;
-    --shape|--amplitude|--period|--speed|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
+    --shape|--amplitude|--period|--speed|--accel|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2

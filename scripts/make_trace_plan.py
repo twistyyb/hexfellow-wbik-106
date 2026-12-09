@@ -26,8 +26,8 @@ import make_wipe_area as W  # noqa: E402
 import reach  # noqa: E402
 from make_wipe_side import ERASER, TEMPLATE  # noqa: E402
 
-SPEED_M_S = .03                # along the weaving path (slower if the corners would need more than ACCEL_M_S2)
-ACCEL_M_S2 = .10               # the wipe circles at 4.5 s per turn need 0.16; this lands near that after the spline
+SPEED_M_S = .08                # along the weaving path (slower if the turns would need more than ACCEL_M_S2)
+ACCEL_M_S2 = .40               # hand acceleration allowed at the turns of the weave (the wipe circles at 4.5 s per turn need 0.16)
 STEP_M = .002
 
 
@@ -123,8 +123,8 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
     return last
 
 
-def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.015,
-                period_m=.03, speed_m_s=SPEED_M_S, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
+def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.0125,
+                period_m=.012, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
                 max_sideways_m=.50):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
     centre = resample(centre_uv)
@@ -145,10 +145,10 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
     pre = max(W.PRE_GAP_M, gap0)
     if gap_m - W.CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) < .30 - 1e-9:
         raise ValueError('The base front must start at least 0.30 m from the table: move back, or give --gap')
-    even = resample(hand, STEP_M)                        # circles double back, so measure the bend at even spacing
-    second = np.gradient(np.gradient(even, STEP_M, axis=0), STEP_M, axis=0)
-    bend = float(np.max(np.linalg.norm(second, axis=1)))                       # peak curvature, 1/m
-    speed_m_s = min(speed_m_s, math.sqrt(ACCEL_M_S2 / bend)) if bend > 1e-6 else speed_m_s
+    from scipy.interpolate import CubicSpline    # the curve the runtime will follow, so its real turns set the speed
+    curve = CubicSpline(hand_arc, np.round(hand, 5), bc_type='natural')
+    bend = float(np.max(np.linalg.norm(curve(np.linspace(0, hand_arc[-1], 4000), 2), axis=1)))     # peak curvature, 1/m
+    speed_m_s = min(speed_m_s, math.sqrt(accel_m_s2 / bend)) if bend > 1e-6 else speed_m_s
     duration = round(float(max(8., hand_arc[-1] / speed_m_s)), 2)
     progress = np.round(hand_arc / hand_arc[-1], 7)
     axes = lambda pts, origin: [[round(float(dv), 5), round(float(-du), 5), 0.0] for du, dv in np.asarray(pts) - origin]
@@ -214,7 +214,7 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
                 hands={'right': [h for h, _ in moves], 'left': 'hold'}, base=[b for _, b in moves],
                 options=options, stages=stages, area_view=view, park=True,
                 plan=dict(shape=shape, line_m=round(float(np.sum(np.linalg.norm(np.diff(centre, axis=0), axis=1))), 3),
-                          path_m=round(float(hand_arc[-1]), 3), trace_s=duration, speed_m_s=round(speed_m_s, 4),
+                          path_m=round(float(hand_arc[-1]), 3), trace_s=duration, speed_m_s=round(speed_m_s, 4), strokes_per_s=round(float(speed_m_s * (len(centre) * STEP_M / hand_arc[-1]) / period_m), 2),
                           base_sideways_m=round(float(np.ptp(base[:, 0])), 3)))
 
 
@@ -225,8 +225,9 @@ def main():
     parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
     parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
     parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v')
-    parser.add_argument('--amplitude', type=float, default=.015, help='half-width of the weave, m')
-    parser.add_argument('--period', type=float, default=.03, help='length of one V or circle along the line, m')
+    parser.add_argument('--amplitude', type=float, default=.0125, help='half-width of the weave, m: 0.0125 sweeps a 2.5 cm band along the line, well inside the 6 cm pad')
+    parser.add_argument('--period', type=float, default=.012, help='length of one V or circle along the line, m')
+    parser.add_argument('--accel', type=float, default=ACCEL_M_S2, help='hand acceleration allowed at the turns, m/s2: raise for a faster scrub')
     parser.add_argument('--speed', type=float, default=SPEED_M_S, help='hand speed along the weave, m/s')
     parser.add_argument('--width', type=float, default=.7)
     parser.add_argument('--depth', type=float, default=.5)
@@ -284,12 +285,12 @@ def main():
           f'{left_out * 100:.0f} cm of it is out of reach and will be left alone')
     view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
-                           args.speed, args.pitch, drop, args.max_under, args.max_sideways)
+                           args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways)
     document['plan']['left_out_m'] = round(float(left_out), 3)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "
-          f"{p['trace_s']:.0f} s at {100 * p['speed_m_s']:.1f} cm/s; base slides {100 * p['base_sideways_m']:.0f} cm sideways")
+          f"{p['trace_s']:.0f} s at {100 * p['speed_m_s']:.1f} cm/s ({p['strokes_per_s']:.1f} strokes/s); base slides {100 * p['base_sideways_m']:.0f} cm sideways")
 
 
 if __name__ == '__main__':

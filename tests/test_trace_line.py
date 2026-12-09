@@ -114,7 +114,7 @@ def test_trace_plan_follows_the_line_within_the_arm_reach_and_comes_home(shape):
         deviations.append(np.linalg.norm(h.position[:2] - b.position[:2] - nominal))
         accel.append(np.linalg.norm(h.linear_acceleration))
     assert max(deviations) <= reach.ARM_REACH_M + 1e-6
-    assert max(accel) < .25
+    assert max(accel) < .55
     assert np.allclose(base.sample(base.duration)['right'].position, 0, atol=1e-6)    # back at the start
 
 
