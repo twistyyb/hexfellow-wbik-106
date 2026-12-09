@@ -87,7 +87,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--table', default='configs/scenes/whiteboard.yaml')
     parser.add_argument('--extrinsics', help='default: the newest zed_raw_left_floor_extrinsics_*.json')
-    parser.add_argument('--device', default='/dev/video0')
+    parser.add_argument('--device', help='default: the ZED, found by name')
     parser.add_argument('--fps', type=float, default=15.)
     args = parser.parse_args()
     stay_off_the_control_cores()

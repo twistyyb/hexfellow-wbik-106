@@ -84,7 +84,7 @@ def main():
     p.add_argument("--span-m", type=float, required=True, help="m between the two measuring points")
     p.add_argument("--extrinsics", help="default: the newest zed_raw_left_floor_extrinsics_*.json")
     p.add_argument("--seconds", type=float, default=4.0)
-    p.add_argument("--device", default="/dev/video0")
+    p.add_argument("--device", help="default: the ZED, found by name")
     p = sub.add_parser("fit")
     p.add_argument("folder")
     p.add_argument("--out")

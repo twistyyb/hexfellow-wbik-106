@@ -85,7 +85,7 @@ def main():
     parser.add_argument("--height-offset-m", type=float, help="added to the sensed height; default: the extrinsic's")
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--out", default="runs/sensed_table.yaml")
-    parser.add_argument("--device", default="/dev/video0")
+    parser.add_argument("--device", help="default: the ZED, found by name")
     a = parser.parse_args()
     path = extrinsics_file(a.extrinsics)
     offset = a.height_offset_m if a.height_offset_m is not None else json.loads(path.read_text())["table_height_offset_m"]
