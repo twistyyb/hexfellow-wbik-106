@@ -21,5 +21,6 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 [ -n "$lift" ] || lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table 0.739)   # a starting posture; the hand's drop follows the sensed height
-export PLAN_SCRIPT=scripts/make_trace_plan.py VERIFY=1
+# TRACK_TABLE=1 (default here): Eva's table-tracking slip correction; run with TRACK_TABLE= to turn it off
+export PLAN_SCRIPT=scripts/make_trace_plan.py VERIFY=1 TRACK_TABLE=${TRACK_TABLE-1}
 PLAN_ARGS="${plan[*]-}" exec scripts/robot_run.sh "$mode" sense --lift "$lift"
