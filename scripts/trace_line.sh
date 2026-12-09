@@ -18,18 +18,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:?sim or robot}; shift
-lift= plan=() close=1 standoff=0.38
+lift= plan=() close=1 standoff=0.33 hover= liftoff=0.03
 while [ $# -gt 0 ]; do
   case $1 in
     --no-close) close=; shift; continue ;;
     --close) shift; continue ;;
     --lift) lift=$2 ;;
     --standoff) standoff=$2 ;;
+    --height-from) export HEIGHT_FROM=$2 ;;
+    --hover) hover=${2:-120} ;;
+    --liftoff) liftoff=$2 ;;
     --shape|--amplitude|--period|--speed|--accel|--radius|--advance|--circle-time|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2
 done
+[ -z "$hover" ] || plan+=(--shape hover --hover-hold "$hover" --liftoff "$liftoff")
 shape_given=; for a in ${plan[@]+"${plan[@]}"}; do [ "$a" = --shape ] && shape_given=1; done
 [ -n "$shape_given" ] || plan+=(--shape circle)
 [ -n "$lift" ] || lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table 0.739)   # a starting posture; the hand's drop follows the sensed height

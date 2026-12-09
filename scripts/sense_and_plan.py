@@ -127,10 +127,10 @@ def two_phase(run, args, lift, plan_args):
         print('Sensing failed from here. The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
     # The camera's table height depends on how far away it looks (run 233535: 0.7098 m from the start, 0.7217 m from the
-    # standoff), and the hand's touch offset was calibrated on the first kind of reading: keep that height, so the pad does
-    # not end up 12 mm above the table. The close look gives the table's position and turn.
+    # standoff). The touch offset belongs to one kind of reading: calibrate the hover from the standoff (trace_line.sh --hover)
+    # and use the close reading (default, more accurate: the tags are bigger), or keep the start reading with --height-from start.
     import yaml as _yaml
-    if table.parent == run and (run / 'sensed_table.yaml').exists():      # (a nominal table in simulation is left alone)
+    if args.height_from == 'start' and table.parent == run and (run / 'sensed_table.yaml').exists():      # (a nominal table in simulation is left alone)
         far = _yaml.safe_load((run / 'sensed_table.yaml').read_text())
         near = _yaml.safe_load(table.read_text())
         print(f"Table height {near['table']['surface_height_m']:.4f} m from here, {far['table']['surface_height_m']:.4f} m from the "
@@ -188,6 +188,8 @@ def main():
     parser.add_argument('--wait-s', type=float, default=150.)
     parser.add_argument('--close', type=float, metavar='STANDOFF_M',
                         help='two plans in one run: drive up to this distance from the table, sense again, then scrub')
+    parser.add_argument('--height-from', choices=('close', 'start'), default='close',
+                        help='which look gives the table height for the scrub (with --close)')
     parser.add_argument('--track-table', action='store_true',
                         help='correct odometry slip in the run from scripts/track_table.py (runs/<run>/table_seen.json)')
     args, plan_args = parser.parse_known_args()

@@ -228,3 +228,11 @@ def test_rect_plan_returns_home_and_covers_the_rectangle():
     base = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['base'], 'left': 'hold'}}, {'right': z, 'left': z})
     assert np.allclose(base.sample(base.duration)['right'].position[:2], home[:2], atol=1e-6)
     assert W.coverage(document) > .9
+
+
+def test_hover_plan_holds_above_touch_without_wiping():
+    import make_wipe_area as W
+    document = W.build(.30, .20, .40, 0., None, table_view=dict(table=VIEW['table']), v0_m=.15, liftoff_m=.03, hover_hold_s=120.)
+    labels = [stage[0] for stage in document['stages']]
+    assert any(label.startswith('Hover 3.0 cm above touch') for label in labels)
+    assert not any(label.startswith('Wipe') for label in labels)

@@ -325,9 +325,11 @@ def main():
     parser.add_argument('--table-file', required=True, help='the sensed table description (runs/<run>/sensed_table.yaml)')
     parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
     parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
-    parser.add_argument('--shape', choices=('v', 'circle', 'line', 'rect'), default='v', help='v: zigzag across the line; circle: small circles whose centre follows the line; rect: bound all the marks in a rectangle and wipe it in rows of circles')
+    parser.add_argument('--shape', choices=('v', 'circle', 'line', 'rect', 'hover'), default='v', help='v: zigzag across the line; circle: small circles whose centre follows the line; rect: bound all the marks in a rectangle and wipe it in rows of circles')
     parser.add_argument('--rect-radius', type=float, default=.08, help='rect: circle radius, m (the same as scripts/make_wipe_area.py)')
     parser.add_argument('--rect-creep', type=float, default=.03, help='rect: metres along the row per turn')
+    parser.add_argument('--hover-hold', type=float, default=120., help='hover: seconds to hold the pad above the table')
+    parser.add_argument('--liftoff', type=float, default=.03, help='hover: how far above touch to hold the pad, m')
     parser.add_argument('--margin', type=float, default=.02, help='rect: extra margin around the marks, m')
     parser.add_argument('--radius', type=float, default=.064, help='circle radius, m: 80%% of the original wipe circle (0.08)')
     parser.add_argument('--advance', type=float, default=.03, help='circles: metres of line per turn')
@@ -373,6 +375,12 @@ def main():
         Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
         return print(f"drive {document['plan']['drive_m']:.2f} m toward the table to stand {args.standoff:.2f} m from its edge; arms stay up")
     info = reach.reach_mask(reach.to_uv(view, view['table']), leg_u, args.max_under)
+    if args.shape == 'hover':       # no marks needed: hold the pad above the table at the first row, to measure the hover from here
+        document = W.build(.30, .20, gap, corner_right + .30, leg_u - .30 if leg_u is not None else None, .08, .03, args.circle_time,
+                           args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=table_view, drop_m=drop, v0_m=.15,
+                           home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold)
+        Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
+        return print(f'hover test: the pad holds {1000 * args.liftoff:.0f} mm above where the plan expects it to touch for {args.hover_hold:.0f} s')
     view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
 
     found = None
