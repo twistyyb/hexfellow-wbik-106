@@ -13,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE_HEIGHT_M = .739       # tape-measured; the sensed height is several mm off
-WIDE_GREY_HSV = ['0', '0', '25', '180', '45', '140']   # takes in the tube's shaded side (2026-12-08)
+WIDE_GREY_HSV = ['0', '0', '0', '180', '70', '185']    # darker than the white board, barely coloured: both sides of the tube
+#   (the 0-140 / S 45 range found only its lit half at 00:58 on 2026-12-09)
 
 
 def main():
