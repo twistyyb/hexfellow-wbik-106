@@ -141,10 +141,11 @@ def two_phase(run, args, lift, plan_args):
     if not make_plan(run, table, lift, [*plan_args, '--home=' + ','.join(f'{v:.5f}' for v in home)], pending):
         print('No scrub plan from here (see above). The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
+    plan = yaml.safe_load(pending.read_text())
+    plan['origin_odom'] = [round(float(v), 4) for v in (x, y, yaw)]     # where this plan starts, in the run's odometry (the monitor draws it there)
     if args.track_table:
-        plan = yaml.safe_load(pending.read_text())
         plan['table_tracking'] = dict(file=str(run / 'table_seen.json'))
-        pending.write_text(yaml.safe_dump(plan, sort_keys=False))
+    pending.write_text(yaml.safe_dump(plan, sort_keys=False))
     log_event(run, 'plan_ready', plan='scrub', home=list(home))
     (run / 'camera_free').write_text('')        # the recorder and the table tracker may take the camera now
     if not confirm(run, pending, run / 'plan_2.yaml', lift, args.mode, 'Step 2 of 2: scrub the line, then return to the first position.'):

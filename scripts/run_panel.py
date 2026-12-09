@@ -79,7 +79,119 @@ def plan(document, lift_m):
     base = [] if reference is None else [[round(float(t), 2), *np.round(reference(t), 4).tolist()] for t in times]
     steps = stages_for(document)
     wipes = [[a, b] for label, a, b in steps if label.startswith('Wipe')] or [[steps[-1][1], None]]
-    return dict(duration_s=float(trajectory.duration), hand=hand, base=base, wipes=wipes, area=document.get('area_view'))
+    area = document.get('area_view')
+    origin = document.get('origin_odom')
+    if origin:      # a follow-up plan starts where the run stands: draw it there, in the run's odometry
+        ox, oy, oyaw = origin
+        c, s = math.cos(oyaw), math.sin(oyaw)
+        move = lambda p: [round(ox + c * p[0] - s * p[1], 4), round(oy + s * p[0] + c * p[1], 4)]
+        turn = lambda p: [round(c * p[0] - s * p[1], 6), round(s * p[0] + c * p[1], 6)]
+        hand = [[t, *move(p), z] for t, *p, z in hand]
+        base = [[t, *move(p), z] for t, *p, z in base]
+        if area:
+            area = dict(area)
+            for key in ('area', 'table', 'dirt', 'trace', 'followed', 'reach', 'tags', 'corner', 'leg', 'right', 'inward'):
+                value = area.get(key)
+                if not value:
+                    continue
+                if key in ('corner', 'leg'):
+                    area[key] = move(value)
+                elif key in ('right', 'inward'):
+                    area[key] = turn(value)
+                elif key == 'tags':
+                    area[key] = [[t[0], *move(t[1:3])] for t in value]
+                elif key in ('dirt', 'reach'):
+                    area[key] = [[move(p) for p in polygon] for polygon in value]
+                else:
+                    area[key] = [move(p) for p in value]
+    return dict(duration_s=float(trajectory.duration), hand=hand, base=base, wipes=wipes, area=area)
+
+
+FLOW_PREFIX = ['Connect to the robot', 'Adjust lift height', 'Raise arms (carry pose)']
+
+
+def read_events(folder):
+    try:
+        return [json.loads(line) for line in (folder / 'events.jsonl').read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def plan_stages(folder, *names):
+    """[(label, start_s, end_s)] of the first of these plan files that exists in the run folder, else []."""
+    for name in names:
+        try:
+            return stages_for(yaml.safe_load((folder / name).read_text()))
+        except (OSError, ValueError, TypeError):
+            continue
+    return []
+
+
+def flow(folder, mode, lift, log, row, closed):
+    """The steps of a one-command two-plan run (scripts/trace_line.sh) from what the run has logged: what it did, what it
+    is waiting for, and how far along the whole job is. Returns (stages, current, overall, step_progress, waiting)."""
+    events = read_events(folder)
+    count = lambda name: sum(1 for e in events if e['event'] == name)
+    ready = {e.get('plan') for e in events if e['event'] == 'plan_ready'}
+    diagnostic = (row or {}).get('diagnostic') or {}
+    report = diagnostic.get('trajectory') or {}
+    name, t, duration = report.get('name'), report.get('time_s'), report.get('duration_s')
+    finished, ik_mode = bool(report.get('finished')), diagnostic.get('mode') or ''
+    approach = plan_stages(folder, 'plan.yaml', 'plan.pending.yaml')
+    scrub = plan_stages(folder, 'plan_2.yaml', 'plan_2.pending.yaml') or [('Scrub the line (planned from the close-up look)', 0., None)]
+    approach_s = max([b for _, _, b in approach if b] or [15.])
+    scrub_end = max([b for _, _, b in scrub if b] or [120.])
+    verify = mode == 'robot'
+    entries = [(l, 4.) for l in FLOW_PREFIX] + [
+        ('Look at the sheet from the start', 6.), ('Plan the approach. Waiting for your GO (step 1 of 2)', 2.),
+        ('Drive up to the table, arms up and held back', approach_s),
+        ('Look at the sheet again from close and plan the scrub', 8.),
+        ('Check the plan on the monitor. Waiting for your GO (step 2 of 2)', 2.)]
+    first_scrub = len(entries)
+    entries += [(label, max(1., (b if b else scrub_end) - a)) for label, a, b in scrub]
+    park = len(entries)
+    entries += [('Lower the arms', 45.)]
+    check = len(entries)
+    if verify:
+        entries += [('Look at the sheet again and measure what was cleaned', 12.)]
+    entries += [('Finished', 0.)]
+    last = len(entries) - 1
+    entries[2] = (entries[2][0] + (f' (lift {lift:g} m stays)' if lift is None else ''), entries[2][1])
+    fraction, waiting = None, None
+    go = count('go_confirmed')
+    scrubbing = name not in (None, 'approach_close')
+    if go >= 2:
+        if scrubbing and not finished:
+            current = first_scrub + next((i for i, (_, a, b) in enumerate(scrub) if b is None or t is None or t < b), len(scrub) - 1)
+            fraction = None if t is None or not duration else min(1., t / duration)
+        elif closed:
+            current = last if not verify or (folder / 'verification.json').exists() else check
+        elif scrubbing or ik_mode.startswith('startup'):
+            current = park                          # the plan is done: the arms go down, then the run ends itself
+        else:
+            current = first_scrub                   # plan 2 is handed over and starts within a moment
+    elif 'scrub' in ready:
+        current, waiting = 7, 'Waiting for your GO to scrub'
+    elif go == 1:
+        arrived = name == 'approach_close' and finished
+        current = 6 if arrived else 5
+        if not arrived:
+            fraction = None if t is None or not duration else min(1., t / duration)
+    elif 'approach' in ready:
+        current, waiting = 4, 'Waiting for your GO to drive up to the table'
+    elif count('sensing_done') >= 1:
+        current = 4
+    elif count('lift_ready'):
+        current = 3
+    elif row:
+        current = 2
+    else:
+        current = 2 if 'Startup lift complete' in log else 1 if 'Startup lift: positioning' in log else 0
+    total = sum(w for _, w in entries) or 1.
+    done = sum(w for _, w in entries[:current]) + entries[current][1] * (fraction or 0.)
+    stages = [dict(label=l) if i < first_scrub or i >= park else dict(label=l, start_s=scrub[i - first_scrub][1], end_s=scrub[i - first_scrub][2])
+              for i, (l, _) in enumerate(entries)]
+    return stages, current, min(1., done / total), fraction, waiting
 
 
 class RunWatcher:
@@ -103,7 +215,8 @@ class RunWatcher:
         preview = self.runs / 'preview.json'
         if preview.exists() and (folder is None or preview.stat().st_mtime > (folder / 'invocation.json').stat().st_mtime):
             data = json.loads(preview.read_text())
-            return (f'preview {preview.stat().st_mtime}', None, data['trajectory'], data.get('lift'), data.get('mode'))
+            shown = folder if folder is not None and (folder / 'multi_phase').exists() else None     # its steps stay visible while it waits for GO
+            return (f'preview {preview.stat().st_mtime}', shown, data['trajectory'], data.get('lift'), data.get('mode'))
         if folder is None:
             return None
         data = json.loads((folder / 'invocation.json').read_text())
@@ -192,7 +305,12 @@ class RunWatcher:
         stages = [dict(label=l) for l in PREFIX] + [dict(label=l, start_s=a, end_s=b) for l, a, b in steps] + \
                  [dict(label='Finished: holding')]
         stages[2]['label'] += ' (stays locked)' if lift is None else f' to {lift:g} m'
-        if folder is None:
+        overall, waiting, step = None, None, None
+        if folder is not None and (folder / 'multi_phase').exists():
+            stages, current, overall, step, waiting = flow(folder, mode, lift, log, self.last, closed)
+            if step is None:
+                progress, t, duration = {}, None, None
+        elif folder is None:
             current = -1
         elif self.rows == 0:
             current = 3 if 'Startup lift complete' in log else 2 if 'Startup lift: positioning' in log else 0
@@ -210,7 +328,8 @@ class RunWatcher:
                 trajectory=(self.document or {}).get('name'), plan=self.plan, plan_error=self.plan_error,
                 overlay=int(self.overlay.stat().st_mtime) if self.overlay and self.overlay.exists() else None,
                 stages=stages, current=current, time_s=t, duration_s=duration or (self.plan or {}).get('duration_s'),
-                progress=None if t is None or not duration else min(1., t / duration),
+                progress=step if overall is not None else None if t is None or not duration else min(1., t / duration),
+                overall=overall, waiting=waiting,
                 ik_mode=diagnostic.get('mode'), interval_ms=row.get('interval_ms'),
                 lift_m=None if not measured else measured['joint_positions'].get('maver_x4_asm_URDF_joint_1'),
                 odometry=odometry.get('odom'), body_velocity=odometry.get('body_velocity'),
@@ -277,11 +396,12 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 .stage{padding:6px 8px;margin:3px 0;border-radius:4px;background:#222}.done{color:#8b8}.now{background:#2a4d7a;font-weight:600}
 .bar{height:22px;background:#222;border-radius:4px;overflow:hidden}.fill{height:100%;background:#4a9;width:0;transition:width .3s}
 .fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse;margin-top:8px}td{padding:2px 10px 2px 0}
-.big{font-size:22px;margin:6px 0}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
+.big{font-size:22px;margin:6px 0}.wait{background:#5a4a12;color:#ffd866;padding:6px 8px;border-radius:4px;margin:4px 0;display:none;font-weight:600}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
 <div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
 <span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span><span style=color:#5ab4ff>&#9632; eraser pad coverage (nominal)</span></div><div class=cams id=cams></div></div>
-<div><img id=overlay style='display:none;width:100%;border:1px solid #333;margin-bottom:8px'><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
+<div><img id=overlay style='display:none;width:100%;border:1px solid #333;margin-bottom:8px'><div class=big id=now></div><div id=wait class=wait></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div>
+<div class=bar style='height:10px;margin:8px 0 2px'><div class=fill id=ofill style='background:#c84'></div></div><div id=opct style='font-size:13px;color:#aaa'></div><div id=fault></div>
 <div id=stages></div><table id=numbers></table></div></div><script>
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
 const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
@@ -317,7 +437,9 @@ if(s.overlay){let o=$('overlay'),u='/overlay.jpg?'+s.overlay;if(o.dataset.u!==u)
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
 $('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
 $('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
-$('pct').textContent=s.progress==null?`trajectory ${f(s.duration_s,0)} s`:`${(100*s.progress).toFixed(0)}%  (${f(s.time_s,0)} / ${f(s.duration_s,0)} s)`;
+$('wait').style.display=s.waiting?'block':'none';$('wait').textContent=s.waiting?'\u23F8 '+s.waiting:'';
+$('ofill').style.display=s.overall==null?'none':'block';$('ofill').style.width=(s.overall==null?0:100*s.overall)+'%';$('opct').textContent=s.overall==null?'':`whole job ${(100*s.overall).toFixed(0)}%`;
+$('pct').textContent=s.progress==null?(s.overall!=null?'':`trajectory ${f(s.duration_s,0)} s`):`${(100*s.progress).toFixed(0)}%  (${f(s.time_s,0)} / ${f(s.duration_s,0)} s)`;
 $('fault').innerHTML=s.fault?`<div class=fault>${s.fault}</div>`:(s.closed?'<div class=stage>Run closed</div>':'')+(s.plan_error?`<div class=fault>${s.plan_error}</div>`:'');
 $('stages').innerHTML=s.stages.map((g,i)=>`<div class="stage ${i<s.current?'done':''} ${i==s.current?'now':''}">${i<s.current?'&#10003; ':''}${g.label}${g.start_s!=null?` <small>(${g.start_s.toFixed(0)}-${g.end_s==null?'':g.end_s.toFixed(0)} s)</small>`:''}</div>`).join('');
 let v=s.body_velocity;let n=[['Lift height',f(s.lift_m,3)+' m'],['Base speed',v?(Math.hypot(v[0],v[1])*100).toFixed(1)+' cm/s':'-'],

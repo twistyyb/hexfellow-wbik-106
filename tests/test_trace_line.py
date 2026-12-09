@@ -275,3 +275,65 @@ def test_a_fat_blob_like_the_eraser_is_not_ink_but_a_thick_stroke_is(tmp_path):
     without = dirt_map.mark_mask(rect, valid, max_stroke_m=None)
     assert without[40:80, 300:340].sum() > 1000 and with_filter[20:100, 280:360].sum() == 0
     assert with_filter[50:80, 40:200].sum() > 500          # the thick pen stroke stays
+
+
+def test_monitor_steps_follow_a_two_plan_run(tmp_path):
+    import run_panel as P
+    (tmp_path / 'multi_phase').write_text('')
+    scrub = {'stages': [['Approach: drive to face the table', 0., 20.], ['Wipe: follow the line', 20., 100.], ['Return to the very first start', 100., 120.]]}
+    (tmp_path / 'plan.yaml').write_text(yaml.safe_dump({'stages': [['Approach', 0., 12.]]}))
+    events = []
+
+    def log(name, **extra):
+        events.append(dict(event=name, **extra))
+        (tmp_path / 'events.jsonl').write_text('\n'.join(json.dumps(e) for e in events))
+
+    def row(name=None, t=None, duration=None, finished=False, mode='trajectory'):
+        trajectory = None if name is None else dict(name=name, time_s=t, duration_s=duration, finished=finished)
+        return dict(diagnostic=dict(mode=mode, trajectory=trajectory))
+
+    def where(r=None, closed=False, mode='robot'):
+        stages, current, overall, fraction, waiting = P.flow(tmp_path, mode, 0.365, '', r, closed)
+        return stages[current]['label'], overall, fraction, waiting
+
+    assert where()[0] == 'Connect to the robot'
+    log('lift_ready')
+    assert where(row(mode='hold'))[0] == 'Raise arms (carry pose)' or where(row(mode='hold'))[0].startswith('Look at the sheet from')
+    log('sensing_done')
+    label, overall, _, waiting = where(row(mode='hold'))
+    assert 'GO' not in label or waiting is None
+    log('plan_ready', plan='approach')
+    label, o1, _, waiting = where(row(mode='hold'))
+    assert waiting and 'drive up' in waiting
+    log('go_confirmed')
+    label, o2, fraction, waiting = where(row('approach_close', 6., 12.))
+    assert label.startswith('Drive up') and fraction == pytest.approx(.5) and waiting is None and o2 > o1
+    label, o3, _, _ = where(row('approach_close', 12., 12., True))
+    assert label.startswith('Look at the sheet again') and o3 > o2
+    (tmp_path / 'plan_2.pending.yaml').write_text(yaml.safe_dump(scrub))
+    log('plan_ready', plan='scrub')
+    label, o4, _, waiting = where(row('approach_close', 12., 12., True))
+    assert waiting and 'scrub' in waiting and o4 > o3
+    log('go_confirmed')
+    (tmp_path / 'plan_2.pending.yaml').rename(tmp_path / 'plan_2.yaml')
+    label, o5, fraction, _ = where(row('trace', 50., 120.))
+    assert label == 'Wipe: follow the line' and fraction == pytest.approx(50 / 120) and o5 > o4
+    assert where(row('trace', 110., 120.))[0].startswith('Return to the very first')
+    label, o6, _, _ = where(row('trace', 120., 120., True))
+    assert label == 'Lower the arms' and o6 > o5
+    label, o7, _, _ = where(row(mode='startup_complete'))
+    assert label == 'Lower the arms'
+    label, o8, _, _ = where(row(mode='hold'), closed=True)
+    assert label.startswith('Look at the sheet again and measure')
+    (tmp_path / 'verification.json').write_text('{}')
+    label, o9, _, _ = where(row(mode='hold'), closed=True)
+    assert label == 'Finished' and o9 == pytest.approx(1.)
+    assert where(row(mode='hold'), closed=True, mode='sim')[0] == 'Finished'
+
+
+def test_a_follow_up_plan_is_drawn_where_the_run_stands():
+    import run_panel as P
+    document = yaml.safe_load((Path(__file__).resolve().parents[1] / 'configs/trajectories/moving_circle.yaml').read_text())
+    plain = P.plan(document, .365)
+    moved = P.plan(dict(document, origin_odom=[.3, .1, 0.]), .365)
+    assert np.allclose(np.array(moved['hand'])[:, 1] - np.array(plain['hand'])[:, 1], .3, atol=1e-3)
