@@ -27,6 +27,7 @@ while [ $# -gt 0 ]; do
     --standoff) standoff=$2 ;;
     --height-from) export HEIGHT_FROM=$2 ;;
     --sense-height) export SENSE_HEIGHT=1; shift; continue ;;
+    --scene) case $2 in */*|*.yaml) export TABLE_SCENE=$2 ;; *) export TABLE_SCENE=configs/scenes/$2.yaml ;; esac ;;       # sdh_table (default), mat_demo, whiteboard
     --hover) hover=${2:-120} ;;
     --liftoff) liftoff=$2 ;;
     --retract) retract=$2 ;;
