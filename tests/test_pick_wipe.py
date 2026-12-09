@@ -110,3 +110,14 @@ def test_pick_place_refuses_a_start_too_close_or_turned_and_stops_short_of_the_e
         place.approach(_table(0.903), [0.969, 0.2, TABLE + 0.09], LIFT)
     forward, _ = place.approach(_table(1.0), [0.95, 0.2, TABLE + 0.09], LIFT)
     assert 1.0 - 0.285 - place.FRONT_M - forward == pytest.approx(place.END_GAP_M)
+
+
+def test_pick_wipe_with_a_side_step_drives_back_to_the_start_on_an_explicit_base_path():
+    document = pick.build([0.86, -0.12, TABLE + 0.09], LIFT, 0.26, -0.45, 0.045, pattern="circles", tilt_deg=75.,
+                          depth_m=0.02, table_height_m=TABLE, lateral_m=-0.33, correction_m=(0.06, 0.076),
+                          drive_back=True)
+    lengths = [sum(s["duration"] for s in path) for path in (document["base"], *document["hands"].values())]
+    assert max(lengths) - min(lengths) < 1e-6
+    assert np.allclose(sum(np.asarray(s.get("by", [0, 0, 0])) for s in document["base"]), 0.)
+    assert [kind for _, kind in pick.gripper_events(document)] == ["open", "close", "open"]
+    assert document["stages"][-2][0] == "Drive back out to the start"
