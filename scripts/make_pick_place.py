@@ -28,6 +28,7 @@ from make_wipe_area import CHASSIS_HALF_WIDTH_M, FRONT_M  # noqa: E402
 SETTLE_S = 6.
 START_GAP_M, END_GAP_M = .30, .05       # base front to the table edge: at the carry startup, after driving in
 REACH_AHEAD_M, REACH_BESIDE_M = .55, -.03   # object from the left shoulder after driving in (the robot pick, 2026-12-08)
+MAX_REACH_AHEAD_M = .62   # past this the corrected target is out of reach: 0.71 m tracked 66 mm short in sim
 MAX_YAW_DEG = 10.
 DEPTH_M = .02    # fingertip centre below the top: at 1 cm the tube slipped out of the grip (2026-12-08)
 HAND_CORRECTION_M = (.06, .076)   # forward, up: the left hand landed 6 cm short and 7.6 cm low of the model at the
@@ -48,6 +49,9 @@ def approach(table, top, lift_m):
         raise ValueError(f'the base front is {gap:.2f} m from the table edge: start it at least {START_GAP_M} m back')
     shoulder_y = pw.carry_pose(lift_m)[0][1]
     forward = min(max(top[0] - REACH_AHEAD_M, 0.), gap - END_GAP_M)
+    if top[0] - forward > MAX_REACH_AHEAD_M:
+        raise ValueError(f'the object is {top[0] - forward - MAX_REACH_AHEAD_M + .005:.2f} m too far in for the left hand '
+                         f'with the base {END_GAP_M} m from the table: move it closer to the near edge')
     return float(forward), float(top[1] - shoulder_y - REACH_BESIDE_M)
 
 

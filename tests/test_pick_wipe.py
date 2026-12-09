@@ -106,5 +106,7 @@ def test_pick_place_refuses_a_start_too_close_or_turned_and_stops_short_of_the_e
         place.approach(_table(1.257, yaw=0.2), [1.105, 0.2, TABLE + 0.09], LIFT)
     turned, _ = place.approach(_table(1.257, yaw=-0.06), [1.105, 0.2, TABLE + 0.09], LIFT)
     assert turned == pytest.approx(place.approach(_table(1.257), [1.105, 0.2, TABLE + 0.09], LIFT)[0])
-    forward, _ = place.approach(_table(1.0), [1.3, 0.2, TABLE + 0.09], LIFT)
+    with pytest.raises(ValueError, match="too far in"):
+        place.approach(_table(0.903), [0.969, 0.2, TABLE + 0.09], LIFT)
+    forward, _ = place.approach(_table(1.0), [0.95, 0.2, TABLE + 0.09], LIFT)
     assert 1.0 - 0.285 - place.FRONT_M - forward == pytest.approx(place.END_GAP_M)
