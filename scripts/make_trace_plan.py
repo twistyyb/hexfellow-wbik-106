@@ -386,6 +386,10 @@ def main():
     parser.add_argument('--width', type=float, default=.7)
     parser.add_argument('--depth', type=float, default=.5)
     parser.add_argument('--gap', type=float, default=.30)
+    parser.add_argument('--pick-fraction', type=float, help='circle: a block sits this fraction (0-1) of the way along the line, counted in the direction the scrub '
+                        'goes (always toward the left): the left hand picks it up before the scrub reaches it and puts it back after (scripts/scrub_pick.py)')
+    parser.add_argument('--pick-object', type=float, nargs=2, metavar=('FORWARD', 'LEFT'), help='... or the block is here, m from where the base starts this plan (on the line)')
+    parser.add_argument('--pick-height', type=float, default=None, help="the block's top above the table, m (default: Liam's bottle, 0.215)")
     parser.add_argument('--arms-up', action='store_true', help='the arms are already raised (the plan after the drive in): skip the 0.30 m swing-up clearance')
     parser.add_argument('--area-right', type=float, default=W.LAB_AREA_RIGHT_M)
     parser.add_argument('--leg-right', type=float, default=W.LAB_TABLE_LEG_RIGHT_M,
@@ -465,6 +469,11 @@ def main():
         inside = extend_ends(inside, args.extend, info, args.radius, args.max_sideways - .005)
         print(f'carried the line on {100 * (len(inside) - before) * STEP_M:.0f} cm past its ends (both together) so the circles scrub them')
     view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
+    picking = args.pick_fraction is not None or args.pick_object is not None
+    if picking and args.shape != 'circle':
+        raise SystemExit('--pick-fraction / --pick-object work with --shape circle')
+    if picking and inside[0, 0] < inside[-1, 0]:
+        inside = inside[::-1]        # the left hand reaches the block while the scrub travels leftward (u falls toward the left)
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
                            args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,
                            args.radius, args.advance, args.circle_time,
@@ -478,6 +487,16 @@ def main():
                                                         (inside[::3], (0, 0, 255), 3)], Path(args.output).with_name('plan_overlay.jpg'))
     document['plan'].pop('hand_uv', None)
     document['plan']['hand_offset'] = [-args.retract, 0.]     # where the hand starts relative to the carry pose (the monitor draws from there)
+    if picking:
+        import scrub_pick
+        options = {} if args.pick_height is None else dict(object_height_m=args.pick_height)
+        try:
+            done = scrub_pick.add_pick_and_place(document, object_xy=args.pick_object, at_fraction=args.pick_fraction,
+                                                 lift_m=args.lift or .365, table_height_m=height, **options)
+        except ValueError as error:
+            raise SystemExit(f'cannot add the pick: {error}')
+        print(f"block at {np.round(done['object_xy'], 3).tolist()}: picked {'during the scrub' if done['inline'] else 'with the scrub paused (pad lifted)'}, "
+              f"slides {[round(x, 2) for x in done['slides_m']]} m, held {done['held_s']:.0f} s, {done['extra_s']:.0f} s longer")
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "

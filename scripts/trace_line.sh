@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     --hover) hover=${2:-120} ;;
     --liftoff) liftoff=$2 ;;
     --retract) retract=$2 ;;
-    --shape|--amplitude|--period|--speed|--accel|--radius|--advance|--circle-time|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
+    --shape|--amplitude|--period|--speed|--accel|--radius|--advance|--circle-time|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pick-fraction|--pick-height|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
   shift 2
