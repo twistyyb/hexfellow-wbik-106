@@ -134,7 +134,8 @@ def main():
     end = time.monotonic() + a.seconds
     best, frames = [], 0
     while frames == 0 or not a.image and time.monotonic() < end:
-        image = cv2.remap(read(), *maps, cv2.INTER_LINEAR)
+        raw = read()
+        image = cv2.remap(raw, *maps, cv2.INTER_LINEAR)
         found = locate(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), k, base_camera, table, description["markers"], a.object,
                        a.band_m, spec=spec, hsv=hsv)
         frames += 1
@@ -144,6 +145,7 @@ def main():
         zed.cap.release()
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     out = Path(a.out)
+    cv2.imwrite(str(out.with_name(out.stem + "_raw.png")), raw)        # the camera's own frame: replay with --image
     cv2.imwrite(str(out.with_name(out.stem + "_mask.jpg")), mask_overlay(image, hsv))
     cv2.imwrite(str(out.with_suffix(".jpg")), draw(image, k, base_camera, table, best[-1] if best else None))
     if not best:
