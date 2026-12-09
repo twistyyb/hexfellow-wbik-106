@@ -78,7 +78,7 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
     a sure one, so a faint thin pen line is followed along its whole length. Gaps up to bridge_m are closed.
 
     Anything fatter than max_stroke_m is not a pen stroke (it is the eraser or an arm in the picture, run 233535): it and
-    6 cm around it (its wrapper, the rim) are dropped. None keeps everything."""
+    9 cm around it (its wrapper, the rim) are dropped. None keeps everything."""
     hsv = cv2.cvtColor(rect_bgr, cv2.COLOR_BGR2HSV)
     ink = np.zeros(rect_bgr.shape[:2], np.float32)
     for channel in range(3):
@@ -101,7 +101,7 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
         radius = max(1, int(round(max_stroke_m / RES_M / 2)))
         fat = cv2.morphologyEx(result.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
         if fat.any():
-            grow = max(1, int(round(.06 / RES_M)))
+            grow = max(1, int(round(.09 / RES_M)))
             count, labels = cv2.connectedComponents(result.astype(np.uint8), connectivity=8)
             for label in np.unique(labels[fat > 0]):          # mostly blob (the eraser and its rim): all of it goes
                 part = labels == label
