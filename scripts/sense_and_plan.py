@@ -161,7 +161,7 @@ def wait_scrub_done(run, timeout_s, park):
             seen = True
             if report.get('finished') and not park:
                 return True
-        elif seen and diagnostic.get('mode') == 'hold':
+        elif seen and diagnostic.get('mode') in ('hold', 'startup_complete'):    # the arms are down (park lowers them as a startup move)
             return True
         time.sleep(1.)
     return False
