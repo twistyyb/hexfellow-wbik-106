@@ -34,7 +34,8 @@ def summarize(folder):
     for name in ('control_final.json', 'backend_final.json', 'termination.json'):
         final = load(folder / name)
         if final is not None:
-            print(f"  {name}: phase {final.get('phase')} | fault {final.get('fault') or final.get('reason')}"
+            ended = str(final.get('fault') or '').startswith('KeyboardInterrupt') and (folder / 'finished_by_script').exists()
+            print(f"  {name}: phase {'finished' if ended else final.get('phase')} | fault {'none (ended by the run script after its last step)' if ended else final.get('fault') or final.get('reason')}"
                   f" | generated {final.get('generated')} accepted {final.get('accepted')}")
     rows = []
     path = folder / 'control.jsonl'

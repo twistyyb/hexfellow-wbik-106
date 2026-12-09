@@ -54,7 +54,8 @@ def wait_finished(run, timeout_s):
 
 
 def end_run(run):
-    """What Ctrl-C does to the run: the runtime holds still and closes."""
+    """What Ctrl-C does to the run: the runtime holds still and closes. The marker tells it this is the planned end, not a fault."""
+    (run / 'finished_by_script').write_text('')
     subprocess.run(['pkill', '-INT', '-f', f'hexfellow_deploy.cli.*{run.name}'])
 
 

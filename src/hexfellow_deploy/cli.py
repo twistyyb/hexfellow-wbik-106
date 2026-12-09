@@ -395,6 +395,8 @@ def main():
     print(json.dumps({k: final.get(k) for k in ('phase','ticks','generated','accepted','fault','evidence_kind')}))
     fault = (health.get('fault') or final.get('fault') or backend.get('fault') or backend.get('shutdown_error')
              or (report_errors[0] if report_errors else None))
+    if fault and str(fault).startswith('KeyboardInterrupt') and (output/'finished_by_script').exists():
+        fault, termination = None, dict(termination, reason='finished')      # the run script ended the run after its last step: not a fault
     if termination['reason'] == 'final_hold_failed':
         fault = fault or 'Final HOLD did not remain stationary for the requested interval'
     report = dict(status='error' if fault else termination['reason'],fault=fault,backend=backend['backend'],

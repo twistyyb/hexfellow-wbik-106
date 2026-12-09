@@ -63,7 +63,8 @@ def plan(document, lift_m):
     from hexfellow_deploy.trajectory.base_reference import auto_base_reference, path_reference
     rotation = Rotation.from_quat(CARRY_QUAT).as_matrix()
     z = 0.87837152 + lift_m - .30
-    start = {side: (np.array([0.5059, sign * 0.2453, z]), rotation) for side, sign in (('left', 1), ('right', -1))}
+    held = (document.get('plan') or {}).get('hand_offset') or (0., 0.)     # a follow-up plan starts with the hand held back from the carry pose
+    start = {side: (np.array([0.5059 + held[0], sign * 0.2453 + held[1], z]), rotation) for side, sign in (('left', 1), ('right', -1))}
     options = FollowOptions.from_dict(document.get('options'))
     trajectory = trajectory_from_spec(document, start, base_xy_yaw=np.zeros(3))
     reference = None
@@ -398,7 +399,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 .fault{background:#7a2020;padding:8px;border-radius:4px;margin:8px 0}table{border-collapse:collapse;margin-top:8px}td{padding:2px 10px 2px 0}
 .big{font-size:22px;margin:6px 0}.wait{background:#5a4a12;color:#ffd866;padding:6px 8px;border-radius:4px;margin:4px 0;display:none;font-weight:600}.cams img{width:48%;margin-right:1%}.key span{margin-right:14px}</style></head><body>
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
-<div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
+<div class=key><span style=color:#6cf>&#9473; planned hand</span><span style=color:#f9c46b>&#9473; planned base</span>
 <span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span><span style=color:#5ab4ff>&#9632; eraser pad coverage (nominal)</span></div><div class=cams id=cams></div></div>
 <div><img id=overlay style='display:none;width:100%;border:1px solid #333;margin-bottom:8px'><div class=big id=now></div><div id=wait class=wait></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div>
 <div class=bar style='height:10px;margin:8px 0 2px'><div class=fill id=ofill style='background:#c84'></div></div><div id=opct style='font-size:13px;color:#aaa'></div><div id=fault></div>
@@ -422,7 +423,7 @@ poly(A.area,'rgba(255,255,255,0.08)','#ddd',1.5);c.fillStyle='#ddd';c.fillText('
 (A.dirt||[]).forEach(q=>poly(q,'rgba(255,60,60,0.55)',null));if(A.trace)line(A.trace,'#f33',3);
 if(A.leg){let q=P(A.leg[0],A.leg[1]);c.fillStyle='#f66';c.fillRect(q[0]-6,q[1]-6,12,12);c.fillText('leg',q[0]+9,q[1])}}
 c.fillStyle='rgba(90,180,255,0.035)';s.plan.hand.forEach((p,i)=>{if(i%6==0&&s.plan.wipes.some(w=>p[0]>=w[0]&&(w[1]==null||p[0]<=w[1])))c.fillRect(...pad(p[1],p[2]))});
-line(s.plan.hand.map(p=>[p[1],p[2]]),'#345',1);line(s.plan.base.map(p=>[p[1],p[2]]),'#654',1,[5,5]);dots(s.plan.hand,'#6cf',3);dots(s.plan.base,'#f9c46b',4);
+line(s.plan.hand.map(p=>[p[1],p[2]]),'#6cf',2.5);line(s.plan.base.map(p=>[p[1],p[2]]),'#f9c46b',1.5,[5,5]);
 const mark=(p,t,col)=>{let a=P(p[0],p[1]);c.fillStyle=col;c.fillText(t,a[0]+8,a[1]-8)};let h=s.plan.hand;mark([h[0][1],h[0][2]],'hand start','#6cf');mark([h[h.length-1][1],h[h.length-1][2]],'hand end','#6cf');
 line(s.trail||[],'#4d8',3);line(s.hand_trail||[],'#fff',1.5);
 let o=s.odometry||[0,0,0],cs=Math.cos(o[2]),sn=Math.sin(o[2]),B=(x,y)=>P(o[0]+cs*x-sn*y,o[1]+sn*x+cs*y);

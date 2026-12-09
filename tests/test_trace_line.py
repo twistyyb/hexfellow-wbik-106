@@ -347,3 +347,13 @@ def test_arms_up_skips_the_swing_up_clearance():
     with pytest.raises(ValueError, match='0.30 m'):
         T.build_trace(line, view, gap_m=.29, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle')
     T.build_trace(line, view, gap_m=.29, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle', arms_up=True)
+
+
+def test_a_held_back_hand_is_drawn_from_where_it_starts():
+    """Run 013209: the second plan starts with the hand 15 cm back from the carry pose, and the monitor drew it from the
+    carry pose itself, 15 cm too far forward."""
+    import run_panel as P
+    document = yaml.safe_load((Path(__file__).resolve().parents[1] / 'configs/trajectories/moving_circle.yaml').read_text())
+    plain = P.plan(document, .365)
+    held = P.plan(dict(document, plan=dict(document.get('plan') or {}, hand_offset=[-.15, 0.])), .365)
+    assert np.allclose(np.array(held['hand'])[:, 1] - np.array(plain['hand'])[:, 1], -.15, atol=1e-3)

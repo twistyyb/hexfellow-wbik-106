@@ -383,6 +383,7 @@ def main():
         document = W.build(.30, .20, gap, corner_right + .30, leg_u - .30 if leg_u is not None else None, .08, .03, args.circle_time,
                            args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=table_view, drop_m=drop, v0_m=.15,
                            home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold, hand_offset=(-args.retract, 0.), arms_up=args.arms_up)
+        document['plan']['hand_offset'] = [-args.retract, 0.]     # where the hand starts relative to the carry pose (the monitor draws from there)
         Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
         return print(f'hover test: the pad holds {1000 * args.liftoff:.0f} mm above where the plan expects it to touch for {args.hover_hold:.0f} s')
     view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
@@ -430,6 +431,7 @@ def main():
         dirt_map.overlay_on_frame(evidence, found['H'], [(full[::3], (255, 255, 255), 1), (hand_uv[::6], (0, 140, 255), 1),
                                                         (inside[::3], (0, 0, 255), 3)], Path(args.output).with_name('plan_overlay.jpg'))
     document['plan'].pop('hand_uv', None)
+    document['plan']['hand_offset'] = [-args.retract, 0.]     # where the hand starts relative to the carry pose (the monitor draws from there)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "
@@ -467,6 +469,7 @@ def rect_plan(args, view, info, found, ink, gap, corner_right, yaw, leg_u, drop,
         contours = dirt_map.contours_uv(found['mask'], found['u0'], found['v0'])
         dirt_map.overlay_on_frame(evidence, found['H'], [*[(c, (255, 255, 255), 1) for c in contours], (dense, (0, 0, 255), 3)],
                                   Path(args.output).with_name('plan_overlay.jpg'))
+    document['plan']['hand_offset'] = [-args.retract, 0.]     # where the hand starts relative to the carry pose (the monitor draws from there)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"marks fill {100 * width:.0f} x {100 * depth:.0f} cm of the sheet ({left_pct:.0f}% of the marks are out of reach and will be "
