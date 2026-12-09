@@ -109,7 +109,7 @@ def touch_drop(height_m, sensed, lift, offset, press):
 def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
           circle_s=4.5, max_under_m=.11, max_sideways_m=.50, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
           table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M, drop_m=DROP_M, liftoff_m=0.,
-          hover_hold_s=None, v0_m=0., rows=None, home=None, row_spacing_m=ROW_SPACING_M):
+          hover_hold_s=None, v0_m=0., rows=None, home=None, row_spacing_m=ROW_SPACING_M, hand_offset=(0., 0.)):
     """v0_m: the area's near edge is this far in from the table edge (a rectangle drawn on the sheet, not the whole
     film); rows: how many rows of circles (default: as many as the depth needs, three for the usual 0.5 m); home: (x, y, yaw)
     to return to instead of the plan start. drop_m: how far the hand comes down from the carry pose to touch the table. liftoff_m raises the pad that much
@@ -172,7 +172,7 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     arm_x = GRASP_AHEAD_M - radius_m - CARRY_POSE[0]                     # circles start on their near side
     # One motion: drive (and turn) to face the table while the wrist turns and the arm comes partway down.
     shift = turn_z(yaw_rad, position)
-    carried = turn_z(yaw_rad, CARRY_POSE) - CARRY_POSE + turn_z(yaw_rad, (arm_x, 0.))
+    carried = turn_z(yaw_rad, CARRY_POSE) - CARRY_POSE + turn_z(yaw_rad, (arm_x, 0.)) - np.asarray(hand_offset, float)   # hand_offset: starts held back
     rotation = Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)
     vector = rotation.as_rotvec()
     duration = round(float(max(8., np.linalg.norm(position) / APPROACH_M_S, abs(math.degrees(yaw_rad)) / 4.)), 2)
@@ -219,7 +219,7 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     delta = (Rotation.from_euler('z', hyaw) * (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv()).as_rotvec()
     duration = round(float(max(8., np.linalg.norm(end - [hx, hy]) / APPROACH_M_S, abs(math.degrees(hyaw - yaw_rad)) / 4.)), 2)
     carried_home = turn_z(hyaw, CARRY_POSE) - CARRY_POSE
-    hand = {'type': 'line', 'to': [round(float(hx + carried_home[0]), 5), round(float(hy + carried_home[1]), 5), 0.0],
+    hand = {'type': 'line', 'to': [round(float(hx + carried_home[0] - hand_offset[0]), 5), round(float(hy + carried_home[1] - hand_offset[1]), 5), 0.0],
             'duration': duration}
     if np.linalg.norm(delta) > 1e-9:
         hand['rotate'] = {'axis': [round(float(v), 6) for v in delta / np.linalg.norm(delta)],

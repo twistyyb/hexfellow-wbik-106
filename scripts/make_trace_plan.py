@@ -139,8 +139,10 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
 
 def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
                 period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
-                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.)):
-    """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
+                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.), hand_offset=(0., 0.)):
+    """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area).
+    hand_offset: the hand starts this far (x forward, y left, in the base frame) from the carry pose, e.g. held back so the
+    camera sees the sheet."""
     centre = resample(centre_uv)
     if len(centre) < 10:
         raise ValueError('The line is shorter than 2 cm: nothing to follow')
@@ -194,7 +196,7 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
     arm_x = (P0[1] - B0[1]) - W.CARRY_POSE[0]
     extra_right = (P0[0] - B0[0]) - reach.HAND_RIGHT_M
     shift = W.turn_z(yaw_rad, position)
-    carried = W.turn_z(yaw_rad, W.CARRY_POSE) - W.CARRY_POSE + W.turn_z(yaw_rad, (arm_x, -extra_right))
+    carried = W.turn_z(yaw_rad, W.CARRY_POSE) - W.CARRY_POSE + W.turn_z(yaw_rad, (arm_x, -extra_right)) - np.asarray(hand_offset, float)
     rotation = Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)
     vector = rotation.as_rotvec()
     approach_s = round(float(max(8., np.linalg.norm(position) / W.APPROACH_M_S, abs(math.degrees(yaw_rad)) / 4.)), 2)
@@ -226,7 +228,7 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
     delta = (Rotation.from_euler('z', hyaw) * (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv()).as_rotvec()
     home_s = round(float(max(8., np.linalg.norm(end - [hx, hy]) / W.APPROACH_M_S, abs(math.degrees(hyaw - yaw_rad)) / 4.)), 2)
     carried_home = W.turn_z(hyaw, W.CARRY_POSE) - W.CARRY_POSE
-    hand_home = {'type': 'line', 'to': [round(float(hx + carried_home[0]), 5), round(float(hy + carried_home[1]), 5), 0.0],
+    hand_home = {'type': 'line', 'to': [round(float(hx + carried_home[0] - hand_offset[0]), 5), round(float(hy + carried_home[1] - hand_offset[1]), 5), 0.0],
                  'duration': home_s}
     if np.linalg.norm(delta) > 1e-9:
         hand_home['rotate'] = {'axis': [round(float(v), 6) for v in delta / np.linalg.norm(delta)],
@@ -293,7 +295,7 @@ def ink_rectangle(ink_uv, info, radius_m, leg_u_m, max_under_m=.11, max_sideways
     return float(u_lo), float(u_hi), float(v_lo), float(v_hi), int(inside), int(len(ink) - inside)
 
 
-def build_approach(view, gap_m, yaw_rad, standoff_m, speed_m_s=W.APPROACH_M_S):
+def build_approach(view, gap_m, yaw_rad, standoff_m, speed_m_s=W.APPROACH_M_S, retract_m=0.):
     """A plan that only drives the base straight toward the table, facing it, until its front is standoff_m from the edge,
     with the arms in the carry pose and the wrist unturned. The robot then looks at the sheet from there
     (scripts/trace_line.sh --close). Nothing wipes; the arms stay up."""
@@ -304,8 +306,8 @@ def build_approach(view, gap_m, yaw_rad, standoff_m, speed_m_s=W.APPROACH_M_S):
     shift = W.turn_z(yaw_rad, position)
     carried = W.turn_z(yaw_rad, W.CARRY_POSE) - W.CARRY_POSE
     seconds = round(float(max(6., drive / speed_m_s, abs(math.degrees(yaw_rad)) / 4.)), 2)
-    hand = {'type': 'line', 'by': [round(float(shift[0] + carried[0]), 5), round(float(shift[1] + carried[1]), 5), 0.0],
-            'duration': seconds}
+    hand = {'type': 'line', 'by': [round(float(shift[0] + carried[0] - retract_m), 5), round(float(shift[1] + carried[1]), 5), 0.0],
+            'duration': seconds}      # retract_m: the hand is held back while it looks, out of the camera's view of the sheet
     body = {'type': 'line', 'by': [round(float(shift[0]), 5), round(float(shift[1]), 5), 0.0], 'duration': seconds}
     if abs(yaw_rad) > 1e-6:
         axis = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(yaw_rad), 4)}
@@ -330,6 +332,7 @@ def main():
     parser.add_argument('--rect-creep', type=float, default=.03, help='rect: metres along the row per turn')
     parser.add_argument('--hover-hold', type=float, default=120., help='hover: seconds to hold the pad above the table')
     parser.add_argument('--liftoff', type=float, default=.03, help='hover: how far above touch to hold the pad, m')
+    parser.add_argument('--retract', type=float, default=0., help='with --close: hold the hand this far back (m) while the camera looks, so it does not block the sheet')
     parser.add_argument('--margin', type=float, default=.02, help='rect: extra margin around the marks, m')
     parser.add_argument('--radius', type=float, default=.064, help='circle radius, m: 80%% of the original wipe circle (0.08)')
     parser.add_argument('--advance', type=float, default=.03, help='circles: metres of line per turn')
@@ -371,14 +374,14 @@ def main():
                 corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
                 width=args.width, depth=args.depth, leg=None if leg_u is None else at(leg_u, .02))
     if args.approach_only:
-        document = build_approach(view, gap, yaw, args.standoff)
+        document = build_approach(view, gap, yaw, args.standoff, retract_m=args.retract)
         Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
         return print(f"drive {document['plan']['drive_m']:.2f} m toward the table to stand {args.standoff:.2f} m from its edge; arms stay up")
     info = reach.reach_mask(reach.to_uv(view, view['table']), leg_u, args.max_under)
     if args.shape == 'hover':       # no marks needed: hold the pad above the table at the first row, to measure the hover from here
         document = W.build(.30, .20, gap, corner_right + .30, leg_u - .30 if leg_u is not None else None, .08, .03, args.circle_time,
                            args.max_under, pitch_deg=args.pitch, yaw_rad=yaw, table_view=table_view, drop_m=drop, v0_m=.15,
-                           home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold)
+                           home=tuple(float(v) for v in args.home.split(',')), liftoff_m=args.liftoff, hover_hold_s=args.hover_hold, hand_offset=(-args.retract, 0.))
         Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
         return print(f'hover test: the pad holds {1000 * args.liftoff:.0f} mm above where the plan expects it to touch for {args.hover_hold:.0f} s')
     view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
@@ -417,7 +420,7 @@ def main():
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
                            args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,
                            args.radius, args.advance, args.circle_time,
-                           tuple(float(v) for v in args.home.split(',')))
+                           tuple(float(v) for v in args.home.split(',')), (-args.retract, 0.))
     document['plan']['left_out_m'] = round(float(left_out), 3)
     if found is not None:
         # The real frame the plan was made from, with the planned centre line in red, the whole detected line in
@@ -446,7 +449,7 @@ def rect_plan(args, view, info, found, ink, gap, corner_right, yaw, leg_u, drop,
     home = tuple(float(v) for v in args.home.split(','))
     document = W.build(width, depth, gap, corner_right + u_lo, None if leg_u is None else leg_u - u_lo, args.rect_radius,
                        args.rect_creep, args.circle_time, args.max_under, pitch_deg=args.pitch, yaw_rad=yaw,
-                       table_view=table_view, drop_m=drop, v0_m=v_lo, home=home)
+                       table_view=table_view, drop_m=drop, v0_m=v_lo, home=home, hand_offset=(-args.retract, 0.))
     area = document['area_view']
     area['reach'] = view['reach']
     if 'dirt' in view:

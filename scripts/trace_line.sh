@@ -18,7 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:?sim or robot}; shift
-lift= plan=() close=1 standoff=0.33 hover= liftoff=0.03
+lift= plan=() close=1 standoff=0.33 hover= liftoff=0.03 retract=0.15
 while [ $# -gt 0 ]; do
   case $1 in
     --no-close) close=; shift; continue ;;
@@ -28,6 +28,7 @@ while [ $# -gt 0 ]; do
     --height-from) export HEIGHT_FROM=$2 ;;
     --hover) hover=${2:-120} ;;
     --liftoff) liftoff=$2 ;;
+    --retract) retract=$2 ;;
     --shape|--amplitude|--period|--speed|--accel|--radius|--advance|--circle-time|--squiggle-file|--leg-right|--area-right|--press|--height-offset|--max-under|--max-sideways|--pitch|--value-drop|--saturation|--yaw-correct|--gap) plan+=("$1" "$2") ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
@@ -38,7 +39,7 @@ shape_given=; for a in ${plan[@]+"${plan[@]}"}; do [ "$a" = --shape ] && shape_g
 [ -n "$shape_given" ] || plan+=(--shape circle)
 [ -n "$lift" ] || lift=$(.venv/bin/python scripts/make_wipe_side.py --lift-for-table 0.739)   # a starting posture; the hand's drop follows the sensed height
 export PLAN_SCRIPT=scripts/make_trace_plan.py
-[ -z "$close" ] || export CLOSE_STANDOFF=$standoff
+[ -z "$close" ] || export CLOSE_STANDOFF=$standoff RETRACT=$retract
 # TRACK_TABLE=1 (default here): Eva's table-tracking slip correction during the scrub; run with TRACK_TABLE= to turn it off
 export VERIFY=1 TRACK_TABLE=${TRACK_TABLE-1}
 PLAN_ARGS="${plan[*]-}" exec scripts/robot_run.sh "$mode" sense --lift "$lift"

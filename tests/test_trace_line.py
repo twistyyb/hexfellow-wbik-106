@@ -236,3 +236,30 @@ def test_hover_plan_holds_above_touch_without_wiping():
     labels = [stage[0] for stage in document['stages']]
     assert any(label.startswith('Hover 3.0 cm above touch') for label in labels)
     assert not any(label.startswith('Wipe') for label in labels)
+
+
+def test_a_hand_held_back_at_the_start_joins_the_same_path():
+    import make_wipe_area as W
+    z = (np.zeros(3), np.eye(3))
+    home = (-.13, .02, .03)
+    carry = np.array([.5059, -.2453, .94337])
+
+    def positions(offset):
+        document = W.build(.45, .30, .40, 0., None, table_view=dict(table=VIEW['table']), v0_m=.05, home=home,
+                           hand_offset=offset)
+        start = carry + np.array([*offset, 0.])
+        hand = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['hands']['right'], 'left': 'hold'}},
+                                    {'right': (start, np.eye(3)), 'left': z})
+        times = np.linspace(14., hand.duration, 12)
+        return start, np.array([hand.sample(t)['right'].position for t in times])
+
+    _, plain = positions((0., 0.))
+    start, held = positions((-.15, 0.))
+    assert np.allclose(plain, held, atol=1e-4)                 # after the first move the two plans coincide, home included
+    assert start[0] == pytest.approx(.5059 - .15)
+
+
+def test_approach_holds_the_hand_back():
+    plain = T.build_approach(VIEW, .40, 0., .33)
+    held = T.build_approach(VIEW, .40, 0., .33, retract_m=.15)
+    assert held['hands']['right'][1]['by'][0] == pytest.approx(plain['hands']['right'][1]['by'][0] - .15)

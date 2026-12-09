@@ -190,6 +190,7 @@ def main():
                         help='two plans in one run: drive up to this distance from the table, sense again, then scrub')
     parser.add_argument('--height-from', choices=('close', 'start'), default='close',
                         help='which look gives the table height for the scrub (with --close)')
+    parser.add_argument('--retract', type=float, default=0., help='with --close: hold the hand this far back while the camera looks (m)')
     parser.add_argument('--track-table', action='store_true',
                         help='correct odometry slip in the run from scripts/track_table.py (runs/<run>/table_seen.json)')
     args, plan_args = parser.parse_known_args()
@@ -205,6 +206,7 @@ def main():
     log_event(run, 'lift_ready', lift_m=lift)
     print(f'\nLift in place at {lift:.3f} m. The robot is holding still.', flush=True)
     if args.close is not None:
+        plan_args = [*plan_args, '--retract', str(args.retract)]
         return two_phase(run, args, lift, plan_args)
     if args.mode == 'sim' and args.camera_lift is None:
         table = ROOT / args.table      # no camera in simulation: the nominal description
