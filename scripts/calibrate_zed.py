@@ -61,17 +61,29 @@ def detector(config):
 
 
 class ZedLeft:
-    """The ZED's left image over USB at one of MODES."""
-    def __init__(self, device="/dev/video0", mode="1080"):
+    """The ZED's left image over USB at one of MODES. A failed read reopens the camera and retries for
+    retry_s, since the ZED's USB link sometimes fails to start streaming or drops for a moment."""
+    def __init__(self, device="/dev/video0", mode="1080", retry_s=10.):
         self.device, (self.width, self.height) = device, MODES[mode]
-        self.cap = cv2.VideoCapture(device)
+        self.retry_s = retry_s
+        self.open()
+
+    def open(self):
+        self.cap = cv2.VideoCapture(self.device)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2 * self.width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
 
     def read(self):
         ok, frame = self.cap.read()
-        if not ok:
-            raise RuntimeError(f"no frame from {self.device}")
+        give_up = time.monotonic() + self.retry_s
+        while not ok:
+            if time.monotonic() > give_up:
+                raise RuntimeError(f"no frame from {self.device} for {self.retry_s:.0f} s")
+            print(f"no frame from {self.device}; reopening it", flush=True)
+            self.cap.release()
+            time.sleep(.5)
+            self.open()
+            ok, frame = self.cap.read()
         image = frame[:, :frame.shape[1] // 2]
         if image.shape[:2] != (self.height, self.width):
             raise RuntimeError(f"camera gave {image.shape[1]}x{image.shape[0]}, not {self.width}x{self.height}")
