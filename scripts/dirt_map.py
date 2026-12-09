@@ -70,19 +70,30 @@ def valid_region(shape, u0, v0, film_uv, tags_uv, tag_size_m, res=RES_M, inset_m
 
 
 # ---------------------------------------------------------------------------------------------- marks
-def mark_mask(rect_bgr, valid, value_drop=45, saturation=90, min_pixels=25):
-    """Marks as a boolean mask: darker than the local background by value_drop (0-255), or saturated (coloured ink)."""
+def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak_fraction=.3, bridge_m=.012):
+    """Marks as a boolean mask. Ink is how much darker than the local background the pixel is in its strongest channel
+    (green for purple and blue ink, which is dark there), or how saturated it is.
+
+    Hysteresis: pixels past value_drop are sure marks; pixels past weak_fraction * value_drop count only when they touch
+    a sure one, so a faint thin pen line is followed along its whole length. Gaps up to bridge_m are closed."""
     hsv = cv2.cvtColor(rect_bgr, cv2.COLOR_BGR2HSV)
-    value = hsv[..., 2]
-    background = cv2.medianBlur(value, 51)            # about 10 cm: wider than any stroke
-    dark = background.astype(np.int16) - value.astype(np.int16) > value_drop
-    coloured = (hsv[..., 1] > saturation) & (value > 60)
-    mask = ((dark | coloured) & valid).astype(np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    ink = np.zeros(rect_bgr.shape[:2], np.float32)
+    for channel in range(3):
+        plane = rect_bgr[..., channel]
+        ink = np.maximum(ink, cv2.medianBlur(plane, 51).astype(np.float32) - cv2.GaussianBlur(plane, (0, 0), 1.2))
+    coloured = ((hsv[..., 1] > saturation) & (hsv[..., 2] > 60)).astype(np.float32) * 255
+    ink = np.maximum(ink, coloured) * valid
+    strong = (ink > value_drop).astype(np.uint8)
+    weak = (ink > weak_fraction * value_drop).astype(np.uint8)
+    count, labels = cv2.connectedComponents(weak, connectivity=8)
+    touching = np.unique(labels[strong > 0])
+    mask = np.isin(labels, touching[touching > 0]).astype(np.uint8)
+    r = max(1, int(round(bridge_m / RES_M / 2)))
+    bridged = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
     keep = np.zeros(count, bool)
     keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= min_pixels
-    return keep[labels]
+    return keep[labels] & (mask > 0) | (keep[labels] & (bridged > 0) & (ink > weak_fraction * value_drop * .5))
 
 
 def thin(mask):
@@ -151,18 +162,47 @@ def smooth_resample(points, step_m=.004, sigma_m=.006):
     return np.c_[np.interp(out, arc, smooth[:, 0]), np.interp(out, arc, smooth[:, 1])]
 
 
-def squiggle(mask, u0, v0, res=RES_M):
-    """The longest connected mark in the mask as an ordered, smoothed polyline in sheet coordinates (metres)."""
+def _length(path):
+    return float(np.sum(np.linalg.norm(np.diff(path, axis=0), axis=1))) if len(path) > 1 else 0.
+
+
+def _chain(paths, join_gap_m):
+    """Join polylines end to end, closest endpoints first, while the gap is under join_gap_m (a faint stretch of pen)."""
+    paths = [np.asarray(p, float) for p in paths]
+    while len(paths) > 1:
+        best = None
+        for i in range(len(paths)):
+            for j in range(i + 1, len(paths)):
+                for flip_i in (False, True):
+                    for flip_j in (False, True):
+                        a = paths[i][::-1] if flip_i else paths[i]
+                        b = paths[j][::-1] if flip_j else paths[j]
+                        gap = float(np.linalg.norm(a[-1] - b[0]))
+                        if best is None or gap < best[0]:
+                            best = (gap, i, j, a, b)
+        gap, i, j, a, b = best
+        if gap > join_gap_m:
+            break
+        paths = [p for k, p in enumerate(paths) if k not in (i, j)] + [np.vstack([a, b])]
+    return paths
+
+
+def squiggle(mask, u0, v0, res=RES_M, join_gap_m=.15, min_piece_m=.03):
+    """The longest drawn line in the mask as an ordered, smoothed polyline in sheet coordinates (metres).
+    Pieces of the same pen stroke separated by a faint gap (up to join_gap_m) are joined end to end."""
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    if count < 2:
-        return np.zeros((0, 2))
-    best, best_path = None, []
+    pieces = []
     for label in range(1, count):
         path = longest_path(thin(labels == label))
-        if len(path) > len(best_path):
-            best, best_path = label, path
-    rc = np.array(best_path, float)
-    return smooth_resample(np.c_[u0 + rc[:, 1] * res, v0 + rc[:, 0] * res])
+        if len(path) > 1:
+            rc = np.array(path, float)
+            uv = np.c_[u0 + rc[:, 1] * res, v0 + rc[:, 0] * res]
+            if _length(uv) >= min_piece_m:
+                pieces.append(uv)
+    if not pieces:
+        return np.zeros((0, 2))
+    best = max(_chain(pieces, join_gap_m), key=_length)
+    return smooth_resample(best)
 
 
 def contours_uv(mask, u0, v0, res=RES_M, epsilon_m=.003):

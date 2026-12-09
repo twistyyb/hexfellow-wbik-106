@@ -72,7 +72,7 @@ def main():
     parser.add_argument('--before-evidence', type=Path, help='default: <run>/sensed_table_evidence')
     parser.add_argument('--after-evidence', type=Path, help='use this captured frame instead of the camera')
     parser.add_argument('--device', default=None)
-    parser.add_argument('--value-drop', type=float, default=45)
+    parser.add_argument('--value-drop', type=float, default=30)
     parser.add_argument('--saturation', type=float, default=90)
     args = parser.parse_args()
     run = args.run.resolve()

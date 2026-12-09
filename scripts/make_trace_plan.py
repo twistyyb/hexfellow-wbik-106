@@ -241,7 +241,7 @@ def main():
     parser.add_argument('--lift', type=float)
     parser.add_argument('--height-offset', type=float, default=wipe.get('height_offset_m'))
     parser.add_argument('--press', type=float, default=wipe.get('press_m', 0.))
-    parser.add_argument('--value-drop', type=float, default=45, help='marks are this much darker (0-255) than the sheet')
+    parser.add_argument('--value-drop', type=float, default=30, help='marks are this much darker (0-255) than the sheet')
     parser.add_argument('--saturation', type=float, default=90, help='... or more saturated than this (0-255)')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
