@@ -1,3 +1,4 @@
+import math
 import sys
 from pathlib import Path
 
@@ -52,3 +53,11 @@ def test_path_segment_is_smooth_starts_and_ends_at_rest_and_reaches_its_last_poi
     t = 3.1
     numeric = (trajectory.sample(t + h)['right'].position - trajectory.sample(t - h)['right'].position) / (2 * h)
     assert np.allclose(numeric, trajectory.sample(t)['right'].linear_velocity, atol=1e-5)
+
+
+def test_heel_and_twelve_cm_forward_measurement():
+    pitch, offset, tilt, middle = calibrate(.010, .024, .03, 51., .1291, .115, baseline_m=.12)
+    assert tilt == pytest.approx(math.degrees(math.atan2(.014, .12)))
+    assert middle == pytest.approx(.010 + .014 * (.115 / 2) / .12)
+    assert pitch == pytest.approx(51 + tilt)
+    assert offset == pytest.approx(.1291 - (middle - .03))
