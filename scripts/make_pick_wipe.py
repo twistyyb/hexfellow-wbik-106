@@ -210,8 +210,8 @@ def main():
     where.add_argument('--object-yaml', help="scripts/detect_object_zed.py's output (grasp_point_odometry_m)")
     where.add_argument('--object', type=float, nargs=2, metavar=('X', 'Y'),
                        help='object centre from the base centre at startup: ahead, left (m, tape measure)')
-    parser.add_argument('--object-height', type=float, default=BOTTLE_TOP_M,
-                        help='object top above the table, m (bottle 0.215, the cap alone 0.018)')
+    parser.add_argument('--object-height', type=float,
+                        help="object top above the table, m (default: --object-yaml's object_top_m, else the bottle's 0.215)")
     parser.add_argument('--table-height', type=float, help='tabletop above the floor, m (default: the detection, else '
                         'the eraser calibration table)')
     parser.add_argument('--lift', type=float, help='lift for the run (default: from the table height and the eraser '
@@ -230,12 +230,14 @@ def main():
     parser.add_argument('--output', required=True)
     a = parser.parse_args()
     if a.object_yaml:
-        top = yaml.safe_load(Path(a.object_yaml).read_text())['grasp_point_odometry_m']
-        table = a.table_height if a.table_height is not None else top[2] - a.object_height
+        detected = yaml.safe_load(Path(a.object_yaml).read_text())
+        top = detected['grasp_point_odometry_m']
+        height = a.object_height or detected.get('object_top_m', BOTTLE_TOP_M)
+        table = a.table_height if a.table_height is not None else top[2] - height
     else:
         table = a.table_height if a.table_height is not None else \
             yaml.safe_load(wipe.ERASER.read_text())['contact']['table_height_m']
-        top = [*a.object, table + a.object_height]
+        top = [*a.object, table + (a.object_height or BOTTLE_TOP_M)]
     lift = a.lift if a.lift is not None else wipe.lift_for_table(table)[0]
     tilt = a.tilt if a.tilt is not None else TALL_TILT_DEG if top[2] - table > .10 else LOW_TILT_DEG
     document = build(top, lift, a.forward, a.right, a.creep, a.pitch, a.pattern, a.radius, a.circle_time, tilt,

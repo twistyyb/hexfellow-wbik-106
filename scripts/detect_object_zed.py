@@ -1,4 +1,4 @@
-"""Find the green tea bottle, or its lime cap alone, on the table with the ZED head camera, for the left-hand pick.
+"""Find the green tea bottle, its lime cap alone, or a cube (--size, --hsv for its colour), on the table with the ZED head camera, for the left-hand pick.
 
     .venv/bin/python scripts/detect_object_zed.py --table runs/sensed_table.yaml --lift-m 0.422 --object bottle
 
@@ -36,6 +36,10 @@ OBJECTS = {
 }
 
 
+def cube(size_m):
+    return dict(band_m=(0.0, size_m), cap_top_m=size_m, diameter_m=size_m, min_area_m2=.3 * size_m ** 2)
+
+
 def table_in_base(description):
     """The table description's table, read with the base at the odometry origin."""
     table = description["table"]
@@ -43,12 +47,12 @@ def table_in_base(description):
                 surface_height_m=table["surface_height_m"])
 
 
-def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ignore_px=None):
+def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ignore_px=None, spec=None, hsv=GREEN_HSV):
     """Green objects in one undistorted image, largest first: `detect_boxes` dicts plus grasp_base, the cap's top
     centre in the base frame. markers: the table description's markers section."""
-    spec = OBJECTS[kind]
+    spec = spec or OBJECTS[kind]
     bottom, top = band_m or spec["band_m"]
-    params = MonoParameters(foreground_hsv=GREEN_HSV, min_area_m2=spec["min_area_m2"], max_side_m=3 * spec["diameter_m"],
+    params = MonoParameters(foreground_hsv=hsv, min_area_m2=spec["min_area_m2"], max_side_m=3 * spec["diameter_m"],
                             min_fill=.6, plane_step_m=.02)
     R, t = table_in_camera(base_camera[:3, :3], base_camera[:3, 3], table_base)
     found = detect_boxes(image_rgb, k, R, t, table_base["size_m"], top, [m["center_table_m"] for m in markers["corners"]],
@@ -70,9 +74,9 @@ def draw(image_bgr, k, base_camera, table_base, best):
     return image_bgr
 
 
-def mask_overlay(image_bgr):
-    """The image dimmed, with GREEN_HSV's pixels in magenta: checks the thresholds on the real camera."""
-    green = cv2.inRange(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV), *map(np.array, GREEN_HSV)) > 0
+def mask_overlay(image_bgr, hsv=GREEN_HSV):
+    """The image dimmed, with the HSV range's pixels in magenta: checks the thresholds on the real camera."""
+    green = cv2.inRange(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV), *map(np.array, hsv)) > 0
     out = image_bgr // 3
     out[green] = (255, 0, 255)
     return out
@@ -82,7 +86,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", required=True, help="table description from scripts/sense_table_zed.py")
     parser.add_argument("--lift-m", type=float, required=True, help="the lift position the robot reports now")
-    parser.add_argument("--object", choices=OBJECTS, default="bottle")
+    parser.add_argument("--object", choices=[*OBJECTS, "cube"], default="bottle")
+    parser.add_argument("--size", type=float, help="cube side, m (--object cube)")
+    parser.add_argument("--hsv", type=int, nargs=6, metavar=("H", "S", "V", "H", "S", "V"),
+                        help="OpenCV HSV range (H 0-180) of the object's colour; default green")
     parser.add_argument("--band-m", type=float, nargs=2, help="bottom and top of the opaque green band above the table")
     parser.add_argument("--surface-height-m", type=float, help="tape-measured table height, instead of the sensed one")
     parser.add_argument("--extrinsics", help="default: the newest zed_raw_left_floor_extrinsics_*.json")
@@ -92,6 +99,10 @@ def main():
     parser.add_argument("--device", default="/dev/video0")
     parser.add_argument("--image", help="a raw left frame (BGR image file) instead of the camera")
     a = parser.parse_args()
+    if (a.object == "cube") != (a.size is not None):
+        parser.error("--size goes with --object cube, and is required for it")
+    spec = cube(a.size) if a.object == "cube" else OBJECTS[a.object]
+    hsv = (tuple(a.hsv[:3]), tuple(a.hsv[3:])) if a.hsv else GREEN_HSV
     path = Path(a.extrinsics) if a.extrinsics else sorted(BOARD_FILE.parent.glob("zed_raw_left_floor_extrinsics_*.json"))[-1]
     base_mount, _ = RobotModel().at(a.lift_m)
     base_camera = base_mount @ np.array(json.loads(path.read_text())["T_mount_from_camera"])
@@ -113,7 +124,7 @@ def main():
     while frames == 0 or not a.image and time.monotonic() < end:
         image = cv2.remap(read(), *maps, cv2.INTER_LINEAR)
         found = locate(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), k, base_camera, table, description["markers"], a.object,
-                       a.band_m)
+                       a.band_m, spec=spec, hsv=hsv)
         frames += 1
         if found:
             best.append(found[0])
@@ -121,10 +132,10 @@ def main():
         zed.cap.release()
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     out = Path(a.out)
-    cv2.imwrite(str(out.with_name(out.stem + "_mask.jpg")), mask_overlay(image))
+    cv2.imwrite(str(out.with_name(out.stem + "_mask.jpg")), mask_overlay(image, hsv))
     cv2.imwrite(str(out.with_suffix(".jpg")), draw(image, k, base_camera, table, best[-1] if best else None))
     if not best:
-        raise SystemExit(f"no green {a.object} on the table in {frames} frames; see {out.with_suffix('.jpg')} and "
+        raise SystemExit(f"no {a.object} in {hsv} on the table in {frames} frames; see {out.with_suffix('.jpg')} and "
                          f"{out.with_name(out.stem + '_mask.jpg')}")
     grasp = np.median([b["grasp_base"] for b in best], axis=0)
     spread = np.median([np.linalg.norm(np.asarray(b["grasp_base"][:2]) - grasp[:2]) for b in best])
@@ -134,13 +145,14 @@ def main():
         object=a.object, grasp_point_odometry_m=[round(float(v), 4) for v in grasp],
         confidence=round(len(best) / frames * fill, 3), frames_seen=len(best), frames=frames, fill=round(fill, 3),
         spread_mm=round(float(spread) * 1000, 1), footprint_m=[round(float(v), 4) for v in size_m],
-        expected_diameter_m=OBJECTS[a.object]["diameter_m"], band_m=list(a.band_m or OBJECTS[a.object]["band_m"]),
+        expected_diameter_m=spec["diameter_m"], band_m=list(a.band_m or spec["band_m"]),
+        object_top_m=spec["cap_top_m"],
         surface_height_m=table["surface_height_m"],
         source=f"ZED head camera, {path.name}, {intrinsics.name}, lift {a.lift_m:.3f} m, table {a.table}")
     Path(a.out).write_text(yaml.safe_dump(result, sort_keys=False))
-    print(f"{a.object} cap top at {grasp[0]:.3f} m ahead, {grasp[1]:+.3f} m left, {grasp[2]:.3f} m up; seen in "
+    print(f"{a.object} grasp point (top centre) at {grasp[0]:.3f} m ahead, {grasp[1]:+.3f} m left, {grasp[2]:.3f} m up; seen in "
           f"{len(best)} of {frames} frames, fill {fill:.2f}, spread {spread * 1000:.1f} mm, footprint "
-          f"{size_m[0] * 100:.1f} x {size_m[1] * 100:.1f} cm (expected {OBJECTS[a.object]['diameter_m'] * 100:.1f})")
+          f"{size_m[0] * 100:.1f} x {size_m[1] * 100:.1f} cm (expected {spec['diameter_m'] * 100:.1f})")
     print(f"wrote {out}, {out.with_suffix('.jpg')} and {out.with_name(out.stem + '_mask.jpg')}")
 
 
