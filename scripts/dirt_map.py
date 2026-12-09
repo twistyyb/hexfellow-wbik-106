@@ -87,7 +87,10 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
     coloured = ((hsv[..., 1] > saturation) & (hsv[..., 2] > 60)).astype(np.float32) * 255
     ink = np.maximum(ink, coloured) * valid
     strong = (ink > value_drop).astype(np.uint8)
-    weak = (ink > weak_fraction * value_drop).astype(np.uint8)
+    weak_level = weak_fraction * value_drop
+    if strong.any():     # a bold mark lifts the bar for what may join it: creases and glare are faint next to it (run 000708)
+        weak_level = max(weak_level, .09 * float(np.median(ink[strong > 0])))
+    weak = (ink > weak_level).astype(np.uint8)
     count, labels = cv2.connectedComponents(weak, connectivity=8)
     touching = np.unique(labels[strong > 0])
     mask = np.isin(labels, touching[touching > 0]).astype(np.uint8)
@@ -96,7 +99,7 @@ def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak
     count, labels, stats, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
     keep = np.zeros(count, bool)
     keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= min_pixels
-    result = keep[labels] & (mask > 0) | (keep[labels] & (bridged > 0) & (ink > weak_fraction * value_drop * .5))
+    result = keep[labels] & (mask > 0) | (keep[labels] & (bridged > 0) & (ink > weak_level * .5))
     if max_stroke_m:
         radius = max(1, int(round(max_stroke_m / RES_M / 2)))
         fat = cv2.morphologyEx(result.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
