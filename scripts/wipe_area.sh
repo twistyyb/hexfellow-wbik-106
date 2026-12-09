@@ -6,7 +6,7 @@
 # Place the robot square to the table, front --gap back from the edge (default 0.30, the minimum), with its
 # centre line on the whiteboard's close-left corner (or --corner-right m left of it).
 # Options (scripts/make_wipe_area.py): --width 0.7 --depth 0.5 --gap 0.30 --corner-right 0 --leg-right <m>
-#   --radius 0.08 --creep 0.03 --circle-time 4.5 --max-under 0.11 --pitch 51
+#   --radius 0.08 --creep 0.03 --circle-time 4.5 --max-under 0.11 --pitch 62
 #   --out-lift 0.002 --far-lift 0.001: hand raised by +/- this on the outsweep/return and far/near side
 #
 # Table from the head camera instead of placing by hand:
