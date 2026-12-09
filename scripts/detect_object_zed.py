@@ -17,6 +17,7 @@ thresholds on the real camera.
 """
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -32,7 +33,7 @@ from hexfellow_deploy.wiping.mono_objects import (GREEN_HSV, MonoParameters, _re
 from hexfellow_deploy.wiping.object_detection import table_to_base
 from tool_log import tool_session
 
-GREY_HSV = ((0, 0, 45), (180, 40, 140))   # IMG_6016: tube S 6-23, V 83-104; wood table S >= 57; paper V >= 150
+GREY_HSV = ((0, 0, 15), (180, 65, 150))   # tube wall S 7-47 (the shaded side reaches 47, 2026-12-09), V 65-135; wood table S >= 57 but V >= 150; paper V >= 150
 OBJECTS = {
     "tube": dict(band_m=(0.005, 0.06), cap_top_m=0.09, diameter_m=0.06, min_area_m2=12e-4, hsv=GREY_HSV),
     "bottle": dict(band_m=(0.03, 0.15), cap_top_m=0.215, diameter_m=0.065, min_area_m2=15e-4),
@@ -69,7 +70,74 @@ def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ig
                          markers["size_m"], ignore_px=ignore_px, params=params, bottom_m=bottom)
     for f in found:
         f["grasp_base"] = table_to_base((*f["centre_table"][:2], spec["cap_top_m"]), table_base).tolist()
+        fit = fit_cylinder(image_rgb, k, R, t, f["centre_table"][:2], spec, hsv)
+        if fit and fit[3] >= FIT_MIN_IOU:
+            f["fit"] = dict(radius_m=fit[2], iou=fit[3])
+            f["grasp_base"] = table_to_base((fit[0], fit[1], spec["cap_top_m"]), table_base).tolist()
     return sorted(found, key=lambda f: -f["area_m2"])
+
+
+FIT_MIN_IOU = .75
+
+
+def fit_cylinder(image_rgb, k, R, t, centre_xy, spec, hsv, radii_m=None, span_m=.07):
+    """Fit an upright cylinder to the object's grey silhouette: search its axis position (table frame) and radius for the
+    projected outline (bottom and top circles, hull) that best overlaps the filled mask. Uses the whole outline, so a dark or
+    blown-out part of the wall cannot pull the centre sideways (the box method lost the shaded side of the tube and read
+    2 cm left). Returns (x, y, radius_m, iou) or None. Positions are the axis in the table frame."""
+    height = spec["cap_top_m"]
+    radii = radii_m or [spec["diameter_m"] / 2 * f for f in (.85, .95, 1.05, 1.15, 1.3)]
+    cx, cy = centre_xy
+    pix, _ = project(np.array([[cx, cy, 0.], [cx, cy, height]]), k, R, t)
+    reach = int(max(60, 1.8 * np.linalg.norm(pix[0] - pix[1]) + 90))
+    u0, v0 = np.round(pix.mean(axis=0)).astype(int) - reach
+    h, w = image_rgb.shape[:2]
+    u0, v0 = max(u0, 0), max(v0, 0)
+    u1, v1 = min(u0 + 2 * reach, w), min(v0 + 2 * reach, h)
+    crop = image_rgb[v0:v1, u0:u1]
+    mask = (cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_RGB2HSV), np.array(hsv[0]), np.array(hsv[1])) > 0).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    count, labels = cv2.connectedComponents(mask)
+    seed = np.round(pix.mean(axis=0)).astype(int) - [u0, v0]
+    if count < 2 or not (0 <= seed[0] < mask.shape[1] and 0 <= seed[1] < mask.shape[0]):
+        return None
+    near = [labels[min(max(seed[1] + dy, 0), mask.shape[0] - 1), min(max(seed[0] + dx, 0), mask.shape[1] - 1)]
+            for dy in range(-25, 26, 5) for dx in range(-25, 26, 5)]
+    near = [n for n in near if n > 0]
+    if not near:
+        return None
+    blob = (labels == np.bincount(near).argmax()).astype(np.uint8)
+    contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(blob)
+    cv2.drawContours(filled, contours, -1, 1, -1)
+    angles = np.linspace(0, 2 * math.pi, 28, endpoint=False)
+
+    def iou(x, y, r):
+        ring = np.c_[x + r * np.cos(angles), y + r * np.sin(angles)]
+        pts = np.vstack([np.c_[ring, np.zeros(len(ring))], np.c_[ring, np.full(len(ring), height)]])
+        px, _ = project(pts, k, R, t)
+        hull = cv2.convexHull(np.round(px - [u0, v0]).astype(np.int32))
+        model = np.zeros_like(filled)
+        cv2.fillConvexPoly(model, hull, 1)
+        union = np.logical_or(model, filled).sum()
+        return np.logical_and(model, filled).sum() / union if union else 0.
+
+    best = (-1., cx, cy, radii[0])
+    for r in radii:
+        for dx in np.arange(-span_m, span_m + 1e-9, .005):
+            for dy in np.arange(-span_m, span_m + 1e-9, .005):
+                score = iou(cx + dx, cy + dy, r)
+                if score > best[0]:
+                    best = (score, cx + dx, cy + dy, r)
+    _, bx, by, br = best
+    for step in (.002, .001):
+        for dx in (-step, 0., step):
+            for dy in (-step, 0., step):
+                score = iou(bx + dx, by + dy, br)
+                if score > best[0]:
+                    best = (score, bx + dx, by + dy, br)
+        _, bx, by, br = best
+    return bx, by, br, float(best[0])
 
 
 def draw(image_bgr, k, base_camera, table_base, best):
@@ -157,7 +225,9 @@ def main():
     size_m = np.median([b["size_m"][:2] for b in best], axis=0)
     # The silhouette stretches away from the camera along the table; a round object's centre is one radius from its
     # near side, so take back half the excess length (ruler check 2026-12-08: 9.8 cm long footprint, centre 2.6 cm far).
-    stretch = max(0., float(size_m[0]) - spec["diameter_m"]) / 2
+    fits = [b["fit"] for b in best if "fit" in b]
+    fitted = len(fits) > len(best) / 2          # most frames fitted: the grasp points are the fitted axes, no stretch correction
+    stretch = 0. if fitted else max(0., float(size_m[0]) - spec["diameter_m"]) / 2
     yaw = table["pose_xyyaw"][2]
     grasp[:2] -= stretch * np.array([np.cos(yaw), np.sin(yaw)])
     result = dict(
@@ -165,6 +235,8 @@ def main():
         confidence=round(len(best) / frames * fill, 3), frames_seen=len(best), frames=frames, fill=round(fill, 3),
         spread_mm=round(float(spread) * 1000, 1), footprint_m=[round(float(v), 4) for v in size_m],
         stretch_correction_m=round(stretch, 4),
+        cylinder_fit=dict(frames=len(fits), radius_m=round(float(np.median([f["radius_m"] for f in fits])), 4),
+                          iou=round(float(np.median([f["iou"] for f in fits])), 3)) if fitted else None,
         expected_diameter_m=spec["diameter_m"], band_m=list(a.band_m or spec["band_m"]),
         object_top_m=spec["cap_top_m"],
         surface_height_m=table["surface_height_m"],
