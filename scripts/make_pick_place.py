@@ -23,12 +23,12 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_pick_wipe as pw  # noqa: E402
 import make_wipe_side as wipe  # noqa: E402
-from make_wipe_area import FRONT_M  # noqa: E402
+from make_wipe_area import CHASSIS_HALF_WIDTH_M, FRONT_M  # noqa: E402
 
 SETTLE_S = 6.
 START_GAP_M, END_GAP_M = .30, .05       # base front to the table edge: at the carry startup, after driving in
 REACH_AHEAD_M, REACH_BESIDE_M = .55, -.03   # object from the left shoulder after driving in (the robot pick, 2026-12-08)
-MAX_YAW_DEG = 3.
+MAX_YAW_DEG = 10.
 DEPTH_M = .02    # fingertip centre below the top: at 1 cm the tube slipped out of the grip (2026-12-08)
 TILT_DEG = 75.   # nearly level: tracks 1.5 mm in sim (50 deg: 17 mm sag), housing 4.8 cm over the table at 2 cm depth
 
@@ -39,7 +39,9 @@ def approach(table, top, lift_m):
     if abs(math.degrees(pose[2])) > MAX_YAW_DEG:
         raise ValueError(f'the table is turned {math.degrees(pose[2]):+.1f} deg: square the robot to it (within '
                          f'{MAX_YAW_DEG:g} deg)')
-    gap = pose[0] - depth / 2 - FRONT_M
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    edge_ahead = (pose[0] * c + pose[1] * s - depth / 2) / c        # the near edge, straight ahead of the base centre
+    gap = edge_ahead - FRONT_M - CHASSIS_HALF_WIDTH_M * abs(s / c)  # from the nearer front corner
     if gap < START_GAP_M:
         raise ValueError(f'the base front is {gap:.2f} m from the table edge: start it at least {START_GAP_M} m back')
     shoulder_y = pw.carry_pose(lift_m)[0][1]
