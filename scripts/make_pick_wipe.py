@@ -41,6 +41,7 @@ APPROACH_S, HOVER_M, DESCEND_S, CLOSE_S = 5., .10, 3., 2.
 LIFT_S, LIFT_M, STOW_S, STOW_OUT_M = 3., .08, 3., .05
 PLACE_ABOVE_M, PLACE_HOVER_M, RELEASE_S, BACK_OFF_M, BACK_OFF_S, HOME_S = .005, .05, 2., .10, 3., 6.
 RIGHT_LIFT_M, RIGHT_LIFT_S, SHIFT_SPEED_M_S = .08, 2., .05
+RIGHT_HOVER_M, RIGHT_LOWER_S, INWARD_S = .05, 2.5, 3.    # with right_drop_m: approach this far above touch, then lower (as make_wipe_area)
 GRIP_SPARE_S = 15.
 
 
@@ -136,10 +137,13 @@ def grasp_plan(top, lift_m, forward_m, tilt_deg, depth_m, table_height_m=None):
 def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=wipe.PITCH_DOWN_DEG,
           pattern='zigzag', radius_m=wipe.CIRCLE_RADIUS_M, circle_s=wipe.CIRCLE_S, tilt_deg=TALL_TILT_DEG,
           depth_m=GRASP_DEPTH_M, table_height_m=None, grip_max_s=120., lateral_m=0., correction_m=(0., 0.),
-          drive_back=False):
+          drive_back=False, right_drop_m=None, right_inward_m=0.):
     """object_top: the object's top centre (odometry frame, m). table_height_m: for the clearance check only.
     lateral_m: the base also slides this far left on the way in. correction_m: (forward, up) added to the left hand's
-    pick and place targets, measured on the robot. drive_back: return the base to the start at the end."""
+    pick and place targets, measured on the robot. drive_back: return the base to the start at the end. right_drop_m: how far the right hand comes down from the carry pose
+    to touch (make_wipe_area.touch_drop, today's eraser calibration); it then comes in 5 cm higher and lowers onto the
+    table just before the strokes. right_inward_m: the right hand moves this far left (toward the left hand) before it
+    lowers, to keep the eraser on the sheet."""
     if right_m >= 0:
         raise ValueError('--right must be negative: the right hand wipes toward the left hand and the object')
     top = np.asarray(object_top, float)
@@ -155,6 +159,10 @@ def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=w
     home, pad = home + side, pad + side + [correction_m[0], 0., correction_m[1]]
     place = pad + [0., 0., PLACE_ABOVE_M]
     drive = [drive[0], dict(drive[1], by=[drive[1]['by'][0], lateral_m, drive[1]['by'][2]])] + drive[2:]
+    lower = [dict(type='line', by=[0., round(right_inward_m, 5), 0.], duration=INWARD_S)] if right_inward_m else []
+    if right_drop_m is not None:
+        drive[1]['by'][2] = round(-(right_drop_m - RIGHT_HOVER_M), 5)
+        lower += [dict(type='line', by=[0., 0., -RIGHT_HOVER_M], duration=RIGHT_LOWER_S)]
 
     left = [_hold(drive[0]['duration']), dict(type='line', by=[forward_m, lateral_m, 0.], duration=drive[1]['duration']),
             _hold(wipe.SETTLE_S)]
@@ -165,7 +173,7 @@ def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=w
              dict(type='line', by=[0., 0., LIFT_M], duration=LIFT_S),
              dict(type='line', by=[STOW_OUT_M, 0., 0.], duration=STOW_S)]
     pick_s = _duration(left) - pick_from
-    left += [_hold(_duration(reach))] + _ride_along(strokes)
+    left += [_hold(_duration(reach) + _duration(lower))] + _ride_along(strokes)
     shift_s = round(max(6., abs(right_m) / SHIFT_SPEED_M_S), 1)
     left += [_hold(RIGHT_LIFT_S), dict(type='line', by=[0., right_m, 0.], duration=shift_s), _hold(wipe.SETTLE_S)]
     place_from = _duration(left)
@@ -174,7 +182,7 @@ def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=w
              _hold(RELEASE_S, gripper='open'),
              dict(type='line', by=[0., 0., BACK_OFF_M], duration=BACK_OFF_S),
              _to(home, HOME_S, unrotate)]
-    right = drive + [_hold(wipe.SETTLE_S + pick_s)] + reach + strokes + [
+    right = drive + [_hold(wipe.SETTLE_S + pick_s)] + reach + lower + strokes + [
         dict(type='line', by=[0., 0., RIGHT_LIFT_M], duration=RIGHT_LIFT_S),
         dict(type='line', by=[0., right_m, 0.], duration=shift_s)]
     placed = max(_duration(left), _duration(right))
@@ -191,13 +199,13 @@ def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=w
     if drive_back:     # an explicit base path: the hand-path reference holds the forward position after 9 s
         wipe_at = _duration(drive[:2])
         document['base'] = ([drive[0], dict(type='line', by=[forward_m, lateral_m, 0.], duration=drive[1]['duration']),
-                              _hold(pick_from + pick_s + _duration(reach) - wipe_at)] + _ride_along(strokes)
+                              _hold(pick_from + pick_s + _duration(reach) + _duration(lower) - wipe_at)] + _ride_along(strokes)
                              + [_hold(RIGHT_LIFT_S), dict(type='line', by=[0., right_m, 0.], duration=shift_s)])
         document['base'] += [_hold(placed - _duration(document['base'])),
                              dict(type='line', by=[-forward_m, -lateral_m, 0.], duration=back_s), _hold(2.)]
     document['frame'] = 'world'
     document['options']['idle_arm'] = 'trajectory'
-    wipe_start = pick_from + pick_s + _duration(reach)
+    wipe_start = pick_from + pick_s + _duration(reach) + _duration(lower)
     wipe_end = wipe_start + _duration(strokes)
     document['stages'] = [['Approach table: drive forward, turn wrist, lower', 0.0, held_from],
                           ['Settle at the table', held_from, pick_from],
