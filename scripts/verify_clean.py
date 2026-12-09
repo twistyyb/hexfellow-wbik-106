@@ -76,8 +76,9 @@ def main():
     parser.add_argument('--saturation', type=float, default=90)
     args = parser.parse_args()
     run = args.run.resolve()
-    view = yaml.safe_load((run / 'plan.yaml').read_text())['area_view']
-    before_dir = args.before_evidence or run / 'sensed_table_evidence'
+    close = (run / 'plan_2.yaml').exists()          # two-plan run: the scrub plan and the close-up look are the second ones
+    view = yaml.safe_load((run / ('plan_2.yaml' if close else 'plan.yaml')).read_text())['area_view']
+    before_dir = args.before_evidence or run / ('sensed_table_close_evidence' if close else 'sensed_table_evidence')
     after_dir = args.after_evidence
     if after_dir is None:
         lift = args.lift if args.lift is not None else json.loads((run / 'ready.json').read_text())['lift_m']

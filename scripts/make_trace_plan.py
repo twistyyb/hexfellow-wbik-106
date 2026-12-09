@@ -139,7 +139,7 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
 
 def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
                 period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
-                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5):
+                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.)):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
     centre = resample(centre_uv)
     if len(centre) < 10:
@@ -222,15 +222,19 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
 
     end = sum((np.array(b['by'][:2]) for _, b in moves if 'by' in b), np.zeros(2)) + sum(
         (np.array(b['points'][-1][:2]) for _, b in moves if 'points' in b), np.zeros(2))
-    inverse = (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv().as_rotvec()
-    home_s = round(float(max(8., np.linalg.norm(end) / W.APPROACH_M_S)), 2)
-    hand_home = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': home_s,
-                 'rotate': {'axis': [round(float(v), 6) for v in inverse / np.linalg.norm(inverse)],
-                            'angle_deg': round(float(np.degrees(np.linalg.norm(inverse))), 4)}}
-    body_home = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': home_s}
-    if abs(yaw_rad) > 1e-6:
-        body_home['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(-math.degrees(yaw_rad), 4)}
-    add('Return to the start, then arms down', (hand_home, body_home), W.hold(1.))
+    hx, hy, hyaw = home
+    delta = (Rotation.from_euler('z', hyaw) * (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv()).as_rotvec()
+    home_s = round(float(max(8., np.linalg.norm(end - [hx, hy]) / W.APPROACH_M_S, abs(math.degrees(hyaw - yaw_rad)) / 4.)), 2)
+    carried_home = W.turn_z(hyaw, W.CARRY_POSE) - W.CARRY_POSE
+    hand_home = {'type': 'line', 'to': [round(float(hx + carried_home[0]), 5), round(float(hy + carried_home[1]), 5), 0.0],
+                 'duration': home_s}
+    if np.linalg.norm(delta) > 1e-9:
+        hand_home['rotate'] = {'axis': [round(float(v), 6) for v in delta / np.linalg.norm(delta)],
+                               'angle_deg': round(float(np.degrees(np.linalg.norm(delta))), 4)}
+    body_home = {'type': 'line', 'to': [round(float(hx), 5), round(float(hy), 5), 0.0], 'duration': home_s}
+    if abs(hyaw - yaw_rad) > 1e-6:
+        body_home['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(hyaw - yaw_rad), 4)}
+    add('Return to the start, then arms down' if not any(home) else 'Return to the very first start, then arms down', (hand_home, body_home), W.hold(1.))
 
     template = yaml.safe_load(TEMPLATE.read_text())
     options = {k: v for k, v in template['options'].items() if not k.startswith('base_reference')}
@@ -298,6 +302,7 @@ def main():
     parser.add_argument('--press', type=float, default=wipe.get('press_m', 0.))
     parser.add_argument('--value-drop', type=float, default=30, help='marks are this much darker (0-255) than the sheet')
     parser.add_argument('--saturation', type=float, default=90, help='... or more saturated than this (0-255)')
+    parser.add_argument('--home', default='0,0,0', help='where to return to at the end, "x,y,yaw" in metres and radians in the frame of the\n                        plan start (the robot\'s very first position, seen from where it stands now)')
     parser.add_argument('--approach-only', action='store_true',
                         help='plan only a drive close to the table (no line needed): look at the sheet from there, then plan the scrub')
     parser.add_argument('--standoff', type=float, default=.38, help='with --approach-only: stop with the base front this far from the table edge, m')
@@ -348,7 +353,8 @@ def main():
     view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
                            args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,
-                           args.radius, args.advance, args.circle_time)
+                           args.radius, args.advance, args.circle_time,
+                           tuple(float(v) for v in args.home.split(',')))
     document['plan']['left_out_m'] = round(float(left_out), 3)
     if found is not None:
         # The real frame the plan was made from, with the planned centre line in red, the whole detected line in

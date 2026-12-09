@@ -108,7 +108,11 @@ class RunWatcher:
             return None
         data = json.loads((folder / 'invocation.json').read_text())
         mode = 'robot' if 'interface.backend.backend=hardware' in data.get('overrides', []) else 'sim'
-        return (folder.name, folder, data.get('trajectory'), data.get('startup_lift_m'), mode)
+        trajectory, key = data.get('trajectory'), folder.name
+        later = sorted((f for f in folder.glob('plan_*.yaml') if f.stem[5:].isdigit()), key=lambda f: int(f.stem[5:]))   # follow-up plans
+        if later:
+            trajectory, key = str(later[-1]), f'{folder.name}#{later[-1].stem}'
+        return (key, folder, trajectory, data.get('startup_lift_m'), mode)
 
     def reset(self, key, trajectory, lift):
         self.key, self.offset, self.rows, self.last = key, 0, 0, None

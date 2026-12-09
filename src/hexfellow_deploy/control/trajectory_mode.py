@@ -24,6 +24,7 @@ class TrajectoryRun:
         self.trajectory = self.follower = self.reference = None
         self.started_s = None
         self.finished = False
+        self.hold_pose = None
 
     def start(self, now_s):
         from hexfellow_deploy.trajectory import trajectory_from_spec
@@ -70,6 +71,14 @@ class TrajectoryRun:
         if t >= self.trajectory.duration:
             self.finished = True
             self.ik.track(poses)
+            if self.reference is not None:
+                # Hold where the base stands: chasing the plan's last pose through a small leftover error made the
+                # base command a steady turn that never closed (wheel dead band), and it crept round on its own.
+                if self.hold_pose is None:
+                    self.hold_pose = self.ik.base_estimate_pose()
+                self.ik.set_base_reference(self.hold_pose, position_cost=self.options.base_reference_cost,
+                                           yaw_cost=self.options.base_reference_yaw_cost)
+                return t
         elif twists is None:
             self.ik.track(poses)
         else:

@@ -36,6 +36,8 @@ def active_run():
             continue
         folder = ROOT / words[words.index('--output') + 1]
         if folder.is_dir():
+            if (folder / 'multi_phase').exists():     # two plans in one run: free only once the last look is done
+                return folder, (folder / 'camera_free').exists()
             return folder, '--await-trajectory' not in words or (folder / 'plan.yaml').exists()
 
 

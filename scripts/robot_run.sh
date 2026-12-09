@@ -33,6 +33,7 @@ binding=base_$stamp
   --reason "$mode run of $(basename "$trajectory") at $(git rev-parse --short HEAD)" | head -n 1
 deployment=configs/local/$binding/desktop.yaml
 duration=900
+[ -z "${CLOSE_STANDOFF:-}" ] || duration=2400     # two plans and two GOs
 [ -n "$sense" ] || duration=$(.venv/bin/python - "$trajectory" <<'EOF'
 import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
@@ -103,7 +104,7 @@ if [ "$mode" = robot ]; then
 fi
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
-  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} ${TRACK_TABLE:+--track-table} -- ${PLAN_ARGS:-} &
+  .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} ${TRACK_TABLE:+--track-table} ${CLOSE_STANDOFF:+--close $CLOSE_STANDOFF} -- ${PLAN_ARGS:-} &
   helper=$!
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" > "runs/$name.log" 2>&1 || true
   kill "$helper" 2>/dev/null || true

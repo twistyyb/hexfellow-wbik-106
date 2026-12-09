@@ -161,3 +161,23 @@ def test_overlay_draws_the_planned_line_on_the_real_frame(tmp_path):
     assert (tmp_path / 'plan_overlay.jpg').exists()
     red = (frame[..., 2] > 200) & (frame[..., 1] < 80) & (frame[..., 0] < 80)
     assert red.sum() > 300
+
+
+def test_plan_returns_to_the_given_home_pose_not_the_plan_start():
+    line = np.c_[np.linspace(.2, .5, 150), .25 + .03 * np.sin(np.linspace(0, 6, 150))]
+    view = dict(VIEW, area=[[1, 0], [1, -.7], [1.5, -.7], [1.5, 0]])
+    home = (-.13, .02, .03)
+    document = T.build_trace(line, view, gap_m=.40, corner_right_m=-.3, yaw_rad=.01, leg_u_m=.8, shape='circle', home=home)
+    assert document['stages'][-1][0].startswith('Return to the very first start')
+    z = (np.zeros(3), np.eye(3))
+    start = np.array([.5059, -.2453, .94337])
+    hand = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['hands']['right'], 'left': 'hold'}}, {'right': (start, np.eye(3)), 'left': z})
+    base = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['base'], 'left': 'hold'}}, {'right': z, 'left': z})
+    assert np.allclose(base.sample(base.duration)['right'].position[:2], home[:2], atol=1e-6)
+    carry = np.array(__import__('make_wipe_area').CARRY_POSE[:2], float)
+    c, s = np.cos(home[2]), np.sin(home[2])
+    turned = np.array([c * carry[0] - s * carry[1], s * carry[0] + c * carry[1]])
+    final = hand.sample(hand.duration)['right']
+    assert np.allclose(final.position[:2], start[:2] + home[:2] + turned - carry, atol=1e-4)
+    yaw = np.arctan2(final.rotation[1, 0], final.rotation[0, 0])
+    assert yaw == pytest.approx(home[2], abs=1e-3) and abs(final.rotation[2, 0]) < 1e-3     # upright again, facing home
