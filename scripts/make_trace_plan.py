@@ -123,8 +123,8 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
     return last
 
 
-def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.0125,
-                period_m=.012, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
+def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
+                period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
                 max_sideways_m=.50):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
     centre = resample(centre_uv)
@@ -225,8 +225,8 @@ def main():
     parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
     parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
     parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v')
-    parser.add_argument('--amplitude', type=float, default=.0125, help='half-width of the weave, m: 0.0125 sweeps a 2.5 cm band along the line, well inside the 6 cm pad')
-    parser.add_argument('--period', type=float, default=.012, help='length of one V or circle along the line, m')
+    parser.add_argument('--amplitude', type=float, default=.025, help='half-width of the weave, m: 0.025 is 5 cm peak to peak')
+    parser.add_argument('--period', type=float, default=.02, help='length of one V or circle along the line, m')
     parser.add_argument('--accel', type=float, default=ACCEL_M_S2, help='hand acceleration allowed at the turns, m/s2: raise for a faster scrub')
     parser.add_argument('--speed', type=float, default=SPEED_M_S, help='hand speed along the weave, m/s')
     parser.add_argument('--width', type=float, default=.7)
