@@ -35,7 +35,10 @@ export PLAN_SCRIPT=scripts/make_trace_plan.py
 if [ -n "$close" ]; then
   [ "$mode" = robot ] || { echo "--close needs the real camera: use robot" >&2; exit 2; }
   echo "Step 1 of 2: drive up to $standoff m from the table edge (arms stay up), then look again."
-  TRACK_TABLE= VERIFY= PLAN_ARGS="${plan[*]-} --approach-only --standoff $standoff" scripts/robot_run.sh robot sense --lift "$lift"
+  echo "When the robot has stopped moving, press Ctrl-C ONCE to end this step (a sensed run waits for it); step 2 follows."
+  trap ':' INT      # Ctrl-C stops the run below but not this script
+  TRACK_TABLE= VERIFY= PLAN_ARGS="${plan[*]-} --approach-only --standoff $standoff" scripts/robot_run.sh robot sense --lift "$lift" || true
+  trap - INT
   read -r -p "Step 2 of 2: the robot is close. Press Enter to look at the sheet again and plan the scrub (Ctrl-C stops here): " _
 fi
 # TRACK_TABLE=1 (default here): Eva's table-tracking slip correction; run with TRACK_TABLE= to turn it off
