@@ -38,9 +38,12 @@ def resample(points, step=STEP_M):
     return np.c_[np.interp(s, arc, pts[:, 0]), np.interp(s, arc, pts[:, 1])]
 
 
-def longest_inside(points, info):
-    """(the longest run of points inside the writable area, metres of line left out)."""
+def longest_inside(points, info, margin_m=0.):
+    """(the longest run of points inside the writable area, metres of line left out). With margin_m, a point counts only
+    when a circle of that radius around it is inside too (the hand circles about the line)."""
     inside = reach.contains(info, points)
+    for angle in np.linspace(0, 2 * math.pi, 12, endpoint=False) if margin_m else ():
+        inside &= reach.contains(info, points + margin_m * np.array([math.cos(angle), math.sin(angle)]))
     best, start = (0, 0), None
     for i, ok in enumerate(np.r_[inside, False]):
         if ok and start is None:
@@ -102,6 +105,17 @@ def weave(centre, shape, amplitude_m, period_m):
     return smooth
 
 
+def circle_weave(centre, radius_m, advance_m, step_rad=.02):
+    """Circles of radius_m whose centre slides along the line, advance_m of line per turn.
+    Returns (hand points, distance along the line of each point's centre)."""
+    arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(centre, axis=0), axis=1))]
+    turns = arc[-1] / advance_m
+    theta = np.arange(0., 2 * math.pi * turns, step_rad)
+    s = np.minimum(theta / (2 * math.pi) * advance_m, arc[-1])
+    c = np.c_[np.interp(s, arc, centre[:, 0]), np.interp(s, arc, centre[:, 1])]
+    return c + radius_m * np.c_[np.cos(theta), np.sin(theta)], s, turns
+
+
 def base_centre(centre, u_max, v_max, arm_reach_m):
     """The smooth line the base follows: the centre line, low-passed as hard as the arm's reach allows, with the
     hand-point kept inside what the chassis allows. Returns the nominal hand points (one per centre point)."""
@@ -125,15 +139,21 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
 
 def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
                 period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
-                max_sideways_m=.50):
+                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
     centre = resample(centre_uv)
     if len(centre) < 10:
         raise ValueError('The line is shorter than 2 cm: nothing to follow')
-    hand = weave(centre, shape, amplitude_m, period_m)
+    if shape == 'circle':
+        hand, along, turns = circle_weave(centre, radius_m, advance_m)
+    else:
+        hand = weave(centre, shape, amplitude_m, period_m)
+        along, turns = np.arange(len(centre)) * STEP_M, None
     hand_arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(hand, axis=0), axis=1))]
     u_max, v_max = reach.hand_limits(leg_u_m, max_under_m)
-    nominal = base_centre(centre, u_max, v_max, reach.ARM_REACH_M)
+    line_base = base_centre(centre, u_max, v_max, max(.015, reach.ARM_REACH_M - (radius_m if shape == 'circle' else 0.)))
+    along_line = np.arange(len(centre)) * STEP_M
+    nominal = np.c_[np.interp(along, along_line, line_base[:, 0]), np.interp(along, along_line, line_base[:, 1])]
     base = nominal - [reach.HAND_RIGHT_M, reach.GRASP_AHEAD_M]
     if np.ptp(base[:, 0]) > max_sideways_m + 1e-9:
         raise ValueError(f'The base needs {100 * np.ptp(base[:, 0]):.0f} cm of sideways travel to follow this line; the limit is '
@@ -146,12 +166,17 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
     if gap_m - W.CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) < .30 - 1e-9:
         raise ValueError('The base front must start at least 0.30 m from the table: move back, or give --gap')
     from scipy.interpolate import CubicSpline    # the curve the runtime will follow, so its real turns set the speed
-    curve = CubicSpline(hand_arc, np.round(hand, 5), bc_type='natural')
+    curve = CubicSpline(hand_arc, hand, bc_type='natural')
     bend = float(np.max(np.linalg.norm(curve(np.linspace(0, hand_arc[-1], 4000), 2), axis=1)))     # peak curvature, 1/m
-    speed_m_s = min(speed_m_s, math.sqrt(accel_m_s2 / bend)) if bend > 1e-6 else speed_m_s
-    duration = round(float(max(8., hand_arc[-1] / speed_m_s)), 2)
+    if shape == 'circle':
+        circle_s = max(circle_s, 2 * math.pi * math.sqrt(radius_m / accel_m_s2))      # the turn's centripetal acceleration
+        duration = round(float(max(8., turns * circle_s)), 2)
+        speed_m_s = float(hand_arc[-1] / duration)
+    else:
+        speed_m_s = min(speed_m_s, math.sqrt(accel_m_s2 / bend)) if bend > 1e-6 else speed_m_s
+        duration = round(float(max(8., hand_arc[-1] / speed_m_s)), 2)
     progress = np.round(hand_arc / hand_arc[-1], 7)
-    axes = lambda pts, origin: [[round(float(dv), 5), round(float(-du), 5), 0.0] for du, dv in np.asarray(pts) - origin]
+    axes = lambda pts, origin: [[round(float(dv), 7), round(float(-du), 7), 0.0] for du, dv in np.asarray(pts) - origin]
 
     moves, stages, t = [], [], 0.
 
@@ -214,8 +239,34 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
                 hands={'right': [h for h, _ in moves], 'left': 'hold'}, base=[b for _, b in moves],
                 options=options, stages=stages, area_view=view, park=True,
                 plan=dict(shape=shape, line_m=round(float(np.sum(np.linalg.norm(np.diff(centre, axis=0), axis=1))), 3),
-                          path_m=round(float(hand_arc[-1]), 3), trace_s=duration, speed_m_s=round(speed_m_s, 4), strokes_per_s=round(float(speed_m_s * (len(centre) * STEP_M / hand_arc[-1]) / period_m), 2),
+                          path_m=round(float(hand_arc[-1]), 3), trace_s=duration, hand_uv=hand.tolist(), speed_m_s=round(speed_m_s, 4), strokes_per_s=round(float(1 / circle_s if shape == 'circle' else speed_m_s * (len(centre) * STEP_M / hand_arc[-1]) / period_m), 2),
                           base_sideways_m=round(float(np.ptp(base[:, 0])), 3)))
+
+
+def build_approach(view, gap_m, yaw_rad, standoff_m, speed_m_s=W.APPROACH_M_S):
+    """A plan that only drives the base straight toward the table, facing it, until its front is standoff_m from the edge,
+    with the arms in the carry pose and the wrist unturned. The robot then looks at the sheet from there
+    (scripts/trace_line.sh --close). Nothing wipes; the arms stay up."""
+    if standoff_m < .30:
+        raise ValueError('Stand at least 0.30 m from the table edge')
+    drive = max(0., gap_m - standoff_m)
+    position = np.array([drive, 0.])
+    shift = W.turn_z(yaw_rad, position)
+    carried = W.turn_z(yaw_rad, W.CARRY_POSE) - W.CARRY_POSE
+    seconds = round(float(max(6., drive / speed_m_s, abs(math.degrees(yaw_rad)) / 4.)), 2)
+    hand = {'type': 'line', 'by': [round(float(shift[0] + carried[0]), 5), round(float(shift[1] + carried[1]), 5), 0.0],
+            'duration': seconds}
+    body = {'type': 'line', 'by': [round(float(shift[0]), 5), round(float(shift[1]), 5), 0.0], 'duration': seconds}
+    if abs(yaw_rad) > 1e-6:
+        axis = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(yaw_rad), 4)}
+        hand['rotate'], body['rotate'] = dict(axis), dict(axis)
+    template = yaml.safe_load(TEMPLATE.read_text())
+    options = {k: v for k, v in template['options'].items() if not k.startswith('base_reference')}
+    options.update(base_reference_cost=1000, base_reference_yaw_cost=500)
+    return dict(name='approach_close', frame='start', hands={'right': [W.hold(1.)[0], hand, W.hold(2.)[0]], 'left': 'hold'},
+                base=[W.hold(1.)[1], body, W.hold(2.)[1]], options=options,
+                stages=[['Approach: drive close to the table and face it', 0., round(3 + seconds, 2)]],
+                area_view=view, plan=dict(shape='approach', drive_m=round(drive, 3), standoff_m=standoff_m))
 
 
 def main():
@@ -224,7 +275,10 @@ def main():
     parser.add_argument('--table-file', required=True, help='the sensed table description (runs/<run>/sensed_table.yaml)')
     parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
     parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
-    parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v')
+    parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v', help='v: zigzag across the line; circle: small circles whose centre follows the line')
+    parser.add_argument('--radius', type=float, default=.064, help='circle radius, m: 80%% of the original wipe circle (0.08)')
+    parser.add_argument('--advance', type=float, default=.03, help='circles: metres of line per turn')
+    parser.add_argument('--circle-time', type=float, default=4.5, help='circles: seconds per turn')
     parser.add_argument('--amplitude', type=float, default=.025, help='half-width of the weave, m: 0.025 is 5 cm peak to peak')
     parser.add_argument('--period', type=float, default=.02, help='length of one V or circle along the line, m')
     parser.add_argument('--accel', type=float, default=ACCEL_M_S2, help='hand acceleration allowed at the turns, m/s2: raise for a faster scrub')
@@ -244,6 +298,9 @@ def main():
     parser.add_argument('--press', type=float, default=wipe.get('press_m', 0.))
     parser.add_argument('--value-drop', type=float, default=30, help='marks are this much darker (0-255) than the sheet')
     parser.add_argument('--saturation', type=float, default=90, help='... or more saturated than this (0-255)')
+    parser.add_argument('--approach-only', action='store_true',
+                        help='plan only a drive close to the table (no line needed): look at the sheet from there, then plan the scrub')
+    parser.add_argument('--standoff', type=float, default=.38, help='with --approach-only: stop with the base front this far from the table edge, m')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
 
@@ -257,9 +314,14 @@ def main():
     view = dict(table_view, area=[at(0, 0), at(args.width, 0), at(args.width, args.depth), at(0, args.depth)],
                 corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
                 width=args.width, depth=args.depth, leg=None if leg_u is None else at(leg_u, .02))
+    if args.approach_only:
+        document = build_approach(view, gap, yaw, args.standoff)
+        Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
+        return print(f"drive {document['plan']['drive_m']:.2f} m toward the table to stand {args.standoff:.2f} m from its edge; arms stay up")
     info = reach.reach_mask(reach.to_uv(view, view['table']), leg_u, args.max_under)
     view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
 
+    found = None
     if args.squiggle_file:
         full = np.asarray(json.loads(Path(args.squiggle_file).read_text()), float)
     else:
@@ -273,7 +335,7 @@ def main():
               f"({found['mask'].sum() * 4 / 100:.0f} cm2)")
     if len(full) < 10:
         raise SystemExit('No line found on the sheet: draw one with a dark or coloured marker, or lower --value-drop')
-    inside, left_out = longest_inside(full, info)
+    inside, left_out = longest_inside(full, info, args.radius if args.shape == 'circle' else 0.)
     view['trace'] = [[round(float(x), 4) for x in p] for p in reach.to_odom(view, full[::5])]
     if len(inside) >= 10:
         trimmed = longest_within_span(inside, args.max_sideways - .03)
@@ -285,8 +347,16 @@ def main():
           f'{left_out * 100:.0f} cm of it is out of reach and will be left alone')
     view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
     document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
-                           args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways)
+                           args.speed, args.accel, args.pitch, drop, args.max_under, args.max_sideways,
+                           args.radius, args.advance, args.circle_time)
     document['plan']['left_out_m'] = round(float(left_out), 3)
+    if found is not None:
+        # The real frame the plan was made from, with the planned centre line in red, the whole detected line in
+        # white and the hand's path in orange: the monitor shows it next to the plan.
+        hand_uv = document['plan'].pop('hand_uv')
+        dirt_map.overlay_on_frame(evidence, found['H'], [(full[::3], (255, 255, 255), 1), (hand_uv[::6], (0, 140, 255), 1),
+                                                        (inside[::3], (0, 0, 255), 3)], Path(args.output).with_name('plan_overlay.jpg'))
+    document['plan'].pop('hand_uv', None)
     Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "

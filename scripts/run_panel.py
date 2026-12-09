@@ -94,6 +94,7 @@ class RunWatcher:
         self.eraser = yaml.safe_load((ROOT / 'configs/wiping/eraser.yaml').read_text())
         self.key = None
         self.plan, self.plan_error = None, None
+        self.overlay = None
 
     def source(self):
         """(key, folder or None, trajectory path, lift, mode) of what to show."""
@@ -112,7 +113,9 @@ class RunWatcher:
     def reset(self, key, trajectory, lift):
         self.key, self.offset, self.rows, self.last = key, 0, 0, None
         self.trail, self.hand_trail, self.hand_speed, self.previous_hand, self.wiped = [], [], None, None, False
-        self.plan, self.plan_error, self.document = None, None, None
+        self.plan, self.plan_error, self.document, self.overlay = None, None, None, None
+        if trajectory and Path(trajectory).with_name('plan_overlay.jpg').exists():
+            self.overlay = Path(trajectory).with_name('plan_overlay.jpg')     # the camera frame the plan was made from
         if trajectory and Path(trajectory).exists():
             self.document = yaml.safe_load(Path(trajectory).read_text())
             try:
@@ -201,6 +204,7 @@ class RunWatcher:
             self.state = dict(
                 eraser=self.eraser, key=key, run=folder.name if folder else 'planned, waiting for GO', mode=mode,
                 trajectory=(self.document or {}).get('name'), plan=self.plan, plan_error=self.plan_error,
+                overlay=int(self.overlay.stat().st_mtime) if self.overlay and self.overlay.exists() else None,
                 stages=stages, current=current, time_s=t, duration_s=duration or (self.plan or {}).get('duration_s'),
                 progress=None if t is None or not duration else min(1., t / duration),
                 ik_mode=diagnostic.get('mode'), interval_ms=row.get('interval_ms'),
@@ -273,7 +277,7 @@ body{font:15px system-ui,sans-serif;margin:12px;background:#111;color:#eee}h1{fo
 <h1 id=title>Waiting for a run</h1><div class=grid><div><canvas id=map width=1000 height=760></canvas>
 <div class=key><span style=color:#6cf>&#9679; planned hand (dots every 0.5 s)</span><span style=color:#f9c46b>&#9679; planned base</span>
 <span style=color:#fff>&#9473; actual hand</span><span style=color:#4d8>&#9473; actual base</span><span style=color:#5ab4ff>&#9632; eraser pad coverage (nominal)</span></div><div class=cams id=cams></div></div>
-<div><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
+<div><img id=overlay style='display:none;width:100%;border:1px solid #333;margin-bottom:8px'><div class=big id=now></div><div class=bar><div class=fill id=fill></div></div><div id=pct></div><div id=fault></div>
 <div id=stages></div><table id=numbers></table></div></div><script>
 const cams=CAMERAS;document.getElementById('cams').innerHTML=cams.map(c=>`<img src="/video/${c}">`).join('');
 const f=(x,d=2)=>x==null?'-':x.toFixed(d);const $=id=>document.getElementById(id);
@@ -305,6 +309,7 @@ if(s.hand){c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(...pad(s.hand[0],s.ha
 let planKey=null,planData=null;
 async function tick(){try{let s=await(await fetch('/status')).json();if(s.key){
 if(!s.plan){planKey=null;planData=null}else if(planKey!==s.key){let p=await(await fetch('/plan')).json();if(p){p.hand=p.hand.filter((q,i)=>i%2==0);p.base=p.base.filter((q,i)=>i%2==0);planKey=s.key;planData=p}}s.plan=planData;
+if(s.overlay){let o=$('overlay'),u='/overlay.jpg?'+s.overlay;if(o.dataset.u!==u){o.src=u;o.dataset.u=u}o.style.display='block'}else $('overlay').style.display='none';
 $('title').textContent=`${(s.mode||'').toUpperCase()}: ${s.trajectory||'no trajectory'} (${s.run})`;
 $('now').textContent=s.fault?'FAULT':s.current<0?'Planned trajectory, waiting for GO':s.stages[s.current].label;
 $('fill').style.width=(s.progress==null?0:100*s.progress)+'%';
@@ -353,6 +358,12 @@ def main():
                 self.reply(200, 'application/json', json.dumps(watcher.snapshot().get('plan')).encode())
             elif self.path == '/runs':   # which checkout this panel serves (used by robot_run.sh)
                 self.reply(200, 'text/plain', str(watcher.runs.resolve()).encode())
+            elif self.path.startswith('/overlay.jpg'):   # the planning photo with the planned line drawn on it
+                path = watcher.overlay
+                if path and path.exists():
+                    self.reply(200, 'image/jpeg', path.read_bytes())
+                else:
+                    self.reply(404, 'text/plain', b'no plan photo')
             elif self.path == '/started':   # epoch seconds this panel loaded its code (robot_run.sh restarts a stale one)
                 self.reply(200, 'text/plain', str(int(STARTED)).encode())
             elif self.path == '/watched':   # is a browser tab polling? (used by robot_run.sh)

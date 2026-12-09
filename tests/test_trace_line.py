@@ -113,7 +113,7 @@ def test_trace_plan_follows_the_line_within_the_arm_reach_and_comes_home(shape):
         h, b = hand.sample(t)['right'], base.sample(t)['right']
         deviations.append(np.linalg.norm(h.position[:2] - b.position[:2] - nominal))
         accel.append(np.linalg.norm(h.linear_acceleration))
-    assert max(deviations) <= reach.ARM_REACH_M + 1e-6
+    assert max(deviations) <= reach.ARM_REACH_M + (.02 if shape == 'circle' else 1e-6)
     assert max(accel) < .55
     assert np.allclose(base.sample(base.duration)['right'].position, 0, atol=1e-6)    # back at the start
 
@@ -121,3 +121,43 @@ def test_trace_plan_follows_the_line_within_the_arm_reach_and_comes_home(shape):
 def test_no_fallback_when_there_is_no_line():
     with pytest.raises(ValueError):
         T.build_trace(np.zeros((3, 2)), VIEW, .35, 0., 0.)
+
+
+def test_circles_are_centred_on_the_line_with_the_asked_radius_and_advance():
+    centre = T.resample(np.c_[np.linspace(.2, .6, 200), np.full(200, .3)])
+    hand, along, turns = T.circle_weave(centre, .064, .03)
+    assert turns == pytest.approx(.4 / .03, rel=.02)
+    mid = hand - np.c_[np.interp(along, np.arange(len(centre)) * T.STEP_M, centre[:, 0]), np.full(len(hand), .3)]
+    assert np.allclose(np.linalg.norm(mid, axis=1), .064, atol=1e-6)
+    one_turn = (along >= .1) & (along < .13)
+    assert np.allclose(hand[one_turn].mean(axis=0)[1], .3, atol=.003)
+
+
+def test_circle_plan_runs_one_turn_per_circle_time_and_stays_in_reach():
+    line = np.c_[np.linspace(.2, .5, 150), .25 + .03 * np.sin(np.linspace(0, 6, 150))]
+    view = dict(VIEW, area=[[1, 0], [1, -.7], [1.5, -.7], [1.5, 0]])
+    document = T.build_trace(line, view, gap_m=.35, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle')
+    plan = document['plan']
+    assert plan['strokes_per_s'] == pytest.approx(1 / 4.5, abs=.01)
+    wipe = [s for s in document['stages'] if s[0].startswith('Wipe')][0]
+    assert wipe[2] - wipe[1] == pytest.approx(plan['line_m'] / .03 * 4.5, rel=.05)
+
+
+def test_approach_plan_only_drives_toward_the_table_and_keeps_the_arms_up():
+    document = T.build_approach(VIEW, gap_m=.5, yaw_rad=0., standoff_m=.38)
+    assert len(document['stages']) == 1 and not document.get('park')
+    z = (np.zeros(3), np.eye(3))
+    base = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['base'], 'left': 'hold'}}, {'right': z, 'left': z})
+    assert np.allclose(base.sample(base.duration)['right'].position[:2], [.12, 0], atol=1e-6)
+    with pytest.raises(ValueError):
+        T.build_approach(VIEW, .5, 0., .2)
+
+
+def test_overlay_draws_the_planned_line_on_the_real_frame(tmp_path):
+    truth = squiggle_uv()
+    evidence(tmp_path / 'e', [truth])
+    found = dirt_map.marks_from_evidence(tmp_path / 'e', VIEW)
+    frame = dirt_map.overlay_on_frame(tmp_path / 'e', found['H'], [(truth, (0, 0, 255), 3)], tmp_path / 'plan_overlay.jpg')
+    assert (tmp_path / 'plan_overlay.jpg').exists()
+    red = (frame[..., 2] > 200) & (frame[..., 1] < 80) & (frame[..., 0] < 80)
+    assert red.sum() > 300

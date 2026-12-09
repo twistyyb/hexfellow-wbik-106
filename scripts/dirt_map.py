@@ -70,7 +70,7 @@ def valid_region(shape, u0, v0, film_uv, tags_uv, tag_size_m, res=RES_M, inset_m
 
 
 # ---------------------------------------------------------------------------------------------- marks
-def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak_fraction=.3, bridge_m=.012):
+def mark_mask(rect_bgr, valid, value_drop=30, saturation=90, min_pixels=25, weak_fraction=.15, bridge_m=.012):
     """Marks as a boolean mask. Ink is how much darker than the local background the pixel is in its strongest channel
     (green for purple and blue ink, which is dark there), or how saturated it is.
 
@@ -225,7 +225,7 @@ def marks_from_evidence(evidence, view, **thresholds):
     rect = rectify(cv2.imread(str(Path(evidence) / 'frame.jpg')), H, u0, v0, shape)
     valid = valid_region(shape, u0, v0, film, list(tag_uv.values()), view['tag_size'])
     return dict(mask=mark_mask(rect, valid, **thresholds), valid=valid, rectified=rect, u0=u0, v0=v0, res=RES_M,
-                registration_mm=error_mm)
+                registration_mm=error_mm, H=H)
 
 
 # ---------------------------------------------------------------------------------------------- verification
@@ -247,3 +247,16 @@ def cleared(before, after, roi, res=RES_M, tolerance_m=.006):
     return dict(before_px=total, remaining_px=left, cleared_pct=round(100 * (1 - left / total), 1),
                 skeleton_px=length, cleared_length_pct=round(100 * (1 - length_left / max(length, 1)), 1),
                 new_mark_px=int((after & ~grow(before)).sum()), mm2_per_px=1e6 * res * res)
+
+
+def overlay_on_frame(evidence, H, lines, path):
+    """Save the camera frame the plan was made from with planned lines drawn on it.
+
+    lines: list of (points in sheet coordinates, BGR colour, thickness, closed?). The sheet-to-image map is the inverse of H."""
+    frame = cv2.imread(str(Path(evidence) / 'frame.jpg'))
+    back = np.linalg.inv(H)
+    for points, color, thickness in lines:
+        pts = cv2.perspectiveTransform(np.asarray(points, np.float32)[None], back)[0]
+        cv2.polylines(frame, [np.round(pts).astype(np.int32)], False, color, thickness, cv2.LINE_AA)
+    cv2.imwrite(str(path), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return frame
