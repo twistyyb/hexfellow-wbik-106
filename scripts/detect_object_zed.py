@@ -107,7 +107,7 @@ def main():
     parser.add_argument("--intrinsics", help="default: the newest zed_raw_left_intrinsics_*.json")
     parser.add_argument("--seconds", type=float, default=3.0)
     parser.add_argument("--out", default="runs/detected_object.yaml")
-    parser.add_argument("--device", default="/dev/video0")
+    parser.add_argument("--device", default=None)
     parser.add_argument("--image", help="a raw left frame (BGR image file) instead of the camera")
     a = parser.parse_args()
     sizes = {"cube": 1, "tube": 2}

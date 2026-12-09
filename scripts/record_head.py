@@ -88,7 +88,7 @@ def stop(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--now', type=float, metavar='SECONDS', help='record this long without waiting for a run')
-    parser.add_argument('--device', default='/dev/video0')
+    parser.add_argument('--device', default=None)
     parser.add_argument('--fps', type=float, default=15.)
     args = parser.parse_args()
     stay_off_the_control_cores()
