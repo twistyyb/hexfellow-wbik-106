@@ -252,13 +252,15 @@ def marks_from_evidence(evidence, view, **thresholds):
 
 
 # ---------------------------------------------------------------------------------------------- verification
-def cleared(before, after, roi, res=RES_M, tolerance_m=.006):
+def cleared(before, after, roi, res=RES_M, tolerance_m=.002, new_tolerance_m=.006):
     """How much of the marks inside roi are gone. before/after: boolean masks on the same grid.
 
-    cleared_pct: share of the original mark pixels with no mark left within the tolerance (area).
-    cleared_length_pct: the same along the mark's skeleton (length). new_mark_px: marks that appeared elsewhere."""
-    near = int(round(tolerance_m / res))
-    grow = lambda m: cv2.dilate(m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * near + 1,) * 2)) > 0
+    cleared_pct: share of the original mark pixels that have no mark on them now (area), within the tolerance of a pixel or
+    two for the camera's registration. A smear beside the old line is not the old line: it does not count as left.
+    cleared_length_pct: the same along the mark's skeleton (length). new_mark_px: marks that appeared elsewhere
+    (further than new_tolerance_m from any old mark)."""
+    ring = lambda tol: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(tol / res)) + 1,) * 2)
+    grow = lambda m: cv2.dilate(m.astype(np.uint8), ring(tolerance_m)) > 0
     before, after = before & roi, after & roi
     total = int(before.sum())
     if total == 0:
@@ -269,7 +271,7 @@ def cleared(before, after, roi, res=RES_M, tolerance_m=.006):
     length_left = int((skeleton & grow(after)).sum())
     return dict(before_px=total, remaining_px=left, cleared_pct=round(100 * (1 - left / total), 1),
                 skeleton_px=length, cleared_length_pct=round(100 * (1 - length_left / max(length, 1)), 1),
-                new_mark_px=int((after & ~grow(before)).sum()), mm2_per_px=1e6 * res * res)
+                new_mark_px=int((after & ~(cv2.dilate(before.astype(np.uint8), ring(new_tolerance_m)) > 0)).sum()), mm2_per_px=1e6 * res * res)
 
 
 def overlay_on_frame(evidence, H, lines, path):

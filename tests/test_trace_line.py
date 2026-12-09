@@ -138,9 +138,9 @@ def test_circle_plan_runs_one_turn_per_circle_time_and_stays_in_reach():
     view = dict(VIEW, area=[[1, 0], [1, -.7], [1.5, -.7], [1.5, 0]])
     document = T.build_trace(line, view, gap_m=.35, corner_right_m=-.3, yaw_rad=0., leg_u_m=.8, shape='circle')
     plan = document['plan']
-    assert plan['strokes_per_s'] == pytest.approx(1 / 4.5, abs=.01)
+    assert plan['strokes_per_s'] == pytest.approx(1 / 3.6, abs=.01)
     wipe = [s for s in document['stages'] if s[0].startswith('Wipe')][0]
-    assert wipe[2] - wipe[1] == pytest.approx(plan['line_m'] / .03 * 4.5, rel=.05)
+    assert wipe[2] - wipe[1] == pytest.approx(plan['line_m'] / .022 * 3.6, rel=.05)
 
 
 def test_approach_plan_only_drives_toward_the_table_and_keeps_the_arms_up():
@@ -357,3 +357,15 @@ def test_a_held_back_hand_is_drawn_from_where_it_starts():
     plain = P.plan(document, .365)
     held = P.plan(dict(document, plan=dict(document.get('plan') or {}, hand_offset=[-.15, 0.])), .365)
     assert np.allclose(np.array(held['hand'])[:, 1] - np.array(plain['hand'])[:, 1], -.15, atol=1e-3)
+
+
+def test_a_smear_beside_the_old_line_is_not_the_old_line():
+    """Run 013809: ink smeared next to the line counted as left because it lay within 6 mm of it. What was there and is
+    not there now is cleared, new marks or not."""
+    before = np.zeros((100, 100), bool); before[40:60, 20:80] = True
+    after = np.zeros_like(before); after[62:70, 20:80] = True        # a smear just below, 2 mm from nothing of the line
+    roi = np.ones_like(before)
+    result = dirt_map.cleared(before, after, roi)
+    assert result['cleared_pct'] == 100. and result['cleared_length_pct'] == 100.
+    kept = dirt_map.cleared(before, before, roi)
+    assert kept['cleared_pct'] == 0.

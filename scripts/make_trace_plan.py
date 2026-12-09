@@ -139,7 +139,7 @@ def base_centre(centre, u_max, v_max, arm_reach_m):
 
 def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.025,
                 period_m=.02, speed_m_s=SPEED_M_S, accel_m_s2=ACCEL_M_S2, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
-                max_sideways_m=.50, radius_m=.064, advance_m=.03, circle_s=4.5, home=(0., 0., 0.), hand_offset=(0., 0.), arms_up=False):
+                max_sideways_m=.50, radius_m=.0512, advance_m=.022, circle_s=3.6, home=(0., 0., 0.), hand_offset=(0., 0.), arms_up=False):
     """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area).
     hand_offset: the hand starts this far (x forward, y left, in the base frame) from the carry pose, e.g. held back so the
     camera sees the sheet."""
@@ -334,9 +334,9 @@ def main():
     parser.add_argument('--liftoff', type=float, default=.03, help='hover: how far above touch to hold the pad, m')
     parser.add_argument('--retract', type=float, default=0., help='with --close: hold the hand this far back (m) while the camera looks, so it does not block the sheet')
     parser.add_argument('--margin', type=float, default=.02, help='rect: extra margin around the marks, m')
-    parser.add_argument('--radius', type=float, default=.064, help='circle radius, m: 80%% of the original wipe circle (0.08)')
-    parser.add_argument('--advance', type=float, default=.03, help='circles: metres of line per turn')
-    parser.add_argument('--circle-time', type=float, default=4.5, help='circles: seconds per turn')
+    parser.add_argument('--radius', type=float, default=.0512, help='circle radius, m: 64%% of the original wipe circle (0.08), 80%% of the first trace circle (0.064)')
+    parser.add_argument('--advance', type=float, default=.022, help='circles: metres of line per turn')
+    parser.add_argument('--circle-time', type=float, default=3.6, help='circles: seconds per turn')
     parser.add_argument('--amplitude', type=float, default=.025, help='half-width of the weave, m: 0.025 is 5 cm peak to peak')
     parser.add_argument('--period', type=float, default=.02, help='length of one V or circle along the line, m')
     parser.add_argument('--accel', type=float, default=ACCEL_M_S2, help='hand acceleration allowed at the turns, m/s2: raise for a faster scrub')
