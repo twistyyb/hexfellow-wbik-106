@@ -1,0 +1,22 @@
+# The whiteboard film on the SDH tables, the height fixed instead of sensed. Every table here measures 28 3/4 in (0.7303 m)
+# by tape (2026-12-09), so the camera's height reading, which moved 1.2 cm between the start and the standoff, is not used:
+# the touch offset in configs/wiping/eraser.yaml is calibrated (scripts/hover_calibrate.py) against this number.
+# The whiteboard film on the lab table, tagged with 10 cm tags from runs/whiteboard/whiteboard_tags.pdf.
+# Same schema and frames as wipe_table.yaml: x away from the robot, y left, origin at the film centre. Pose is
+# nominal until sensed: the robot starts about 1 m back from the near (long) edge, facing it.
+# Re-measured by tape on 2026-12-05: film 22 7/16 x 35 3/8 in, table height 29 1.5/16 in (0.739 m). Tag centres,
+# back from the near edge / right of the left edge: 0: 6.2 / 83.03 cm, 1: 63.82 / 83.19, 2: 63.66 / -6.35,
+# 3: 6.65 / -6.70.
+schema_version: 1
+table:
+  size_m: [0.5699, 0.8985]
+  surface_height_m: 0.7303
+  pose_odometry_xyyaw: [1.28, 0.0, 0.0]
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.10
+  corners:
+    - {id: 0, center_table_m: [-0.2230, -0.3811]}
+    - {id: 1, center_table_m: [0.3532, -0.3827]}
+    - {id: 2, center_table_m: [0.3517, 0.5128]}
+    - {id: 3, center_table_m: [-0.2185, 0.5162]}

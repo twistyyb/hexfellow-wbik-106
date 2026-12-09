@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
     --lift) lift=$2 ;;
     --standoff) standoff=$2 ;;
     --height-from) export HEIGHT_FROM=$2 ;;
+    --sense-height) export SENSE_HEIGHT=1; shift; continue ;;
     --hover) hover=${2:-120} ;;
     --liftoff) liftoff=$2 ;;
     --retract) retract=$2 ;;

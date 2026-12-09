@@ -105,6 +105,7 @@ def main():
     parser.add_argument("--lift-m", type=float, required=True, help="the lift position the robot reports now")
     parser.add_argument("--extrinsics", help="default: the newest zed_raw_left_floor_extrinsics_*.json")
     parser.add_argument("--height-offset-m", type=float, help="added to the sensed height; default: the extrinsic's")
+    parser.add_argument("--fixed-height", action="store_true", help="use the height in the --table file, not the camera's reading")
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--out", default="runs/sensed_table.yaml")
     parser.add_argument("--device", help="default: the ZED, found by name")
@@ -114,10 +115,13 @@ def main():
     evidence = Path(a.out).with_name(Path(a.out).stem + '_evidence')
     estimate, layout, base_camera, rejected = sense(a.table, a.lift_m, path, a.seconds, a.device, evidence)
     raw = estimate["surface_height_m"]
+    if a.fixed_height:
+        import yaml
+        offset = float(yaml.safe_load(Path(a.table).read_text())["table"]["surface_height_m"]) - raw
     estimate["surface_height_m"] = raw + offset
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     write_table_description(estimate, layout, a.out,
-                            source=f"ZED head camera, {path.name}, lift {a.lift_m:.3f} m, height offset {offset:+.3f} m")
+                            source=f"ZED head camera, {path.name}, lift {a.lift_m:.3f} m, height offset {offset:+.3f} m" + (" (fixed height from the table file)" if a.fixed_height else ""))
     x, y, yaw = estimate["pose_odometry_xyyaw"]
     print(f"camera {base_camera[2, 3]:.3f} m above the floor at lift {a.lift_m:.3f} m ({path.name})")
     print(f"tags {estimate['markers_used']}, sightings {estimate['sightings']}, {rejected} rejected, "

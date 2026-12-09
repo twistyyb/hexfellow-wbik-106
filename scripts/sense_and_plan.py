@@ -65,7 +65,7 @@ def sense_table(run, args, lift, name):
     table = run / name
     camera_lift = args.camera_lift if args.mode == 'sim' else lift
     log_event(run, 'sensing_started', camera_lift_m=camera_lift, table=name)
-    if not polite(['scripts/sense_table_zed.py', '--table', args.table, '--lift-m', f'{camera_lift:.4f}', '--out', str(table)]):
+    if not polite(['scripts/sense_table_zed.py', '--table', args.table, *([] if args.sense_height else ['--fixed-height']), '--lift-m', f'{camera_lift:.4f}', '--out', str(table)]):
         return None
     log_event(run, 'sensing_done', table=name)
     return table
@@ -183,7 +183,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
     parser.add_argument('mode', choices=['sim', 'robot'])
-    parser.add_argument('--table', default='configs/scenes/whiteboard.yaml', help='tag layout to sense')
+    parser.add_argument('--table', default='configs/scenes/sdh_table.yaml', help='tag layout to sense (and the table height, unless --sense-height)')
+    parser.add_argument('--sense-height', action='store_true', help='use the camera\'s table height instead of the one in the table file')
     parser.add_argument('--camera-lift', type=float,
                         help="sim only: sense with the real camera, at the real robot's current lift")
     parser.add_argument('--wait-s', type=float, default=150.)
@@ -215,7 +216,7 @@ def main():
         table = run / 'sensed_table.yaml'
         camera_lift = args.camera_lift if args.mode == 'sim' else lift
         log_event(run, 'sensing_started', camera_lift_m=camera_lift)
-        if not polite(['scripts/sense_table_zed.py', '--table', args.table, '--lift-m', f'{camera_lift:.4f}',
+        if not polite(['scripts/sense_table_zed.py', '--table', args.table, *([] if args.sense_height else ['--fixed-height']), '--lift-m', f'{camera_lift:.4f}',
                        '--out', str(table)]):
             return abort('Table sensing failed (see above).')
         log_event(run, 'sensing_done')
