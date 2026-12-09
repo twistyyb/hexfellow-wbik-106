@@ -1,0 +1,32 @@
+# The demo mat (the second system, 2026-12-09): one white mat with four 10 cm AprilTags (ids 0-3, the same printed tags
+# and corners as whiteboard.yaml) taped in its corners, so the whole mat moves to the demo room as one piece.
+# Same schema and frames as whiteboard.yaml: x away from the robot, y left, origin at the writable area's centre.
+# Pose is nominal until sensed: the robot starts about 1 m back from the near (long) edge, facing it.
+#
+# Writable area (table.size_m, x depth by y width): horizontally between the INNER edges of the left and right tags,
+# vertically the full height of the white sheet (17 in, the tags' 2 cm clearance to its top and bottom edge is writable).
+#   width  = 66.215 cm  (left tags' inner edge at -2.0 cm, right tags' at 64.215 cm in the mat's own x)
+#   depth  = 43.18 cm   (17 in)
+# Table height: every table here measures 28 3/4 in (0.7303 m) by tape (2026-12-09), the value the runs now use instead
+# of the camera's reading (configs/scenes/sdh_table.yaml on the integration line).
+#
+# Source (Varun's tape measure, in the mat's own frame: origin the sheet's bottom-left corner, 24.5 x 17 in sheet,
+# x right, y up, tag centres): bottom left (-7 cm, 7 cm), top left (-7 cm, 14.25 in), top right (27.25 in, 14 in),
+# bottom right (27.25 in, 7 cm). Checked on the photo: the four detected tags (bottom left id 3, bottom right id 0,
+# top left id 2, top right id 1) fit a homography from those centres with every tag edge 9.9-10.1 cm, i.e. the
+# numbers and the 10 cm tag size agree. The tags sit 2 cm outside the 24.5 in film on both sides and 2 cm inside
+# the sheet's top and bottom edges.
+# Conversion: x_t = y_mat - 21.590 cm; y_t = 31.1075 cm - x_mat (near-right id 0, far-right id 1, far-left id 2, near-left id 3).
+schema_version: 1
+table:
+  size_m: [0.4318, 0.66215]
+  surface_height_m: 0.7303
+  pose_odometry_xyyaw: [1.28, 0.0, 0.0]
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.10
+  corners:
+    - {id: 0, center_table_m: [-0.1459, -0.3811]}
+    - {id: 1, center_table_m: [0.1397, -0.3811]}
+    - {id: 2, center_table_m: [0.1461, 0.3811]}
+    - {id: 3, center_table_m: [-0.1459, 0.3811]}
