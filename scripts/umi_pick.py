@@ -152,7 +152,14 @@ def main():
               flush=True)
         folder = next_run(a.runs, since)
         invocation = json.loads((folder / "invocation.json").read_text())
-        document = yaml.safe_load((Path(invocation["workspace"]) / invocation["trajectory"]).read_text())
+        trajectory = Path(invocation["workspace"]) / invocation["trajectory"]
+        if not trajectory.exists():
+            print(f"{f.name}: waiting for {trajectory.name} (a sensed run plans after the lift)", flush=True)
+        while not trajectory.exists():
+            if (folder / "abort").exists() or (folder / "control_final.json").exists():
+                raise SystemExit(f"{f.name}: the run ended before its plan; gripper still open")
+            time.sleep(0.2)
+        document = yaml.safe_load(trajectory.read_text())
         events = gripper_events(document)
         hold_s = (document.get("pick") or {}).get("contact_s")
         log("run", folder=folder.name, trajectory=document.get("name"), events=events, contact_s=hold_s)
