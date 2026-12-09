@@ -58,3 +58,12 @@ def test_commands_go_back_to_odometry_frame(tmp_path):
     estimate.correction = np.array([0., 0., math.pi / 2])
     estimate.record_command(0., [1., 0., .1])
     assert np.allclose(recorded[0], [0., -1., .1])
+
+
+def test_repeated_odometry_report_gives_identical_pose(tmp_path):
+    estimate, _ = slipping_run(tmp_path, seconds=6.)
+    estimate.target = np.array([.05, 0., 0.])
+    report = dict(timestamp_s=100., received_s=100., odom=[0., 0., 0.], body_velocity=[0., 0., 0.])
+    first = estimate(report, 100.)
+    later = estimate(report, 100.5)
+    assert np.array_equal(first[0], later[0]) and np.array_equal(first[1], later[1])
