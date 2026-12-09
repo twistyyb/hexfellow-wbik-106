@@ -34,6 +34,7 @@ EXIT_GAP_M = .30
 OUT_LIFT_M, FAR_LIFT_M = .002, .001    # the pad digs in on the outsweep and at far reach (run 180911: 2.3, 1.4 mm)
 MAX_TABLE_YAW_DEG = 15.
 LAB_TABLE_LEG_RIGHT_M = .86    # from the film's close-left corner, measured by hand on 2026-12-05
+ROW_SPACING_M = .1125        # between circle rows: what the usual 0.5 m area's three rows use
 LAB_AREA_RIGHT_M = .06         # the wipe area starts this far right of the film's close-left corner
 
 
@@ -108,8 +109,10 @@ def touch_drop(height_m, sensed, lift, offset, press):
 def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
           circle_s=4.5, max_under_m=.11, max_sideways_m=.50, pitch_deg=PITCH_DOWN_DEG, yaw_rad=0.,
           table_view=None, out_lift_m=OUT_LIFT_M, far_lift_m=FAR_LIFT_M, drop_m=DROP_M, liftoff_m=0.,
-          hover_hold_s=None):
-    """drop_m: how far the hand comes down from the carry pose to touch the table. liftoff_m raises the pad that much
+          hover_hold_s=None, v0_m=0., rows=None, home=None, row_spacing_m=ROW_SPACING_M):
+    """v0_m: the area's near edge is this far in from the table edge (a rectangle drawn on the sheet, not the whole
+    film); rows: how many rows of circles (default: as many as the depth needs, three for the usual 0.5 m); home: (x, y, yaw)
+    to return to instead of the plan start. drop_m: how far the hand comes down from the carry pose to touch the table. liftoff_m raises the pad that much
     above touch; with hover_hold_s the plan stops there for that long instead of wiping (to measure the hover)."""
     eraser = yaml.safe_load(ERASER.read_text())
     pad_depth, pad_width = eraser['pad_size_m']
@@ -125,13 +128,18 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     if not .02 <= radius_m <= .10:
         raise ValueError('--radius must be 0.02 to 0.10 m')
     reach = radius_m + pad_depth / 2
-    rows_v = [depth_m - reach, depth_m / 2, reach]                         # far, middle, near circle centres
-    gaps = [GRASP_AHEAD_M - FRONT_M - v for v in rows_v]
+    if rows is None:
+        rows = 1 if depth_m <= 2 * reach + 1e-9 else math.ceil((depth_m - 2 * reach) / row_spacing_m - 1e-9) + 1
+    if rows == 1:
+        rows_v = [depth_m / 2]
+    else:
+        rows_v = [float(v) for v in np.linspace(depth_m - reach, reach, rows)]              # far row first, near row last
+    gaps = [GRASP_AHEAD_M - FRONT_M - (v0_m + v) for v in rows_v]
     if gaps[0] < -max_under_m - 1e-9:
         raise ValueError(f'The far row needs the chassis {-gaps[0] * 100:.1f} cm under the table, more than '
                          f'{max_under_m * 100:.0f} cm: use a smaller --depth or a bigger --radius')
-    if depth_m / 3 > 2 * reach:
-        raise ValueError('Three rows leave gaps at this depth and radius')
+    if rows > 1 and (rows_v[0] - rows_v[1]) > 2 * reach + 1e-9:
+        raise ValueError(f'{rows} rows leave gaps at this depth and radius')
     left_u, right_u = radius_m + pad_width / 2, width_m - radius_m - pad_width / 2
     travel = right_u - left_u
     if not 0 < travel <= max_sideways_m + 1e-9:
@@ -184,7 +192,8 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     u = left_u
     if hover_hold_s is not None:
         add(f'Hover {100 * liftoff_m:.1f} cm above touch: measure the pad', hold(hover_hold_s))
-    for index, (name, gap) in enumerate(zip(('far', 'middle', 'near'), gaps) if hover_hold_s is None else ()):
+    for index, gap in enumerate(gaps if hover_hold_s is None else ()):
+        name = ('far', 'middle', 'near')[index] if rows == 3 else f'{index + 1} of {rows}'
         target = right_u if index % 2 == 0 else left_u
         drift = [0.0, round(float(-(target - u)), 5), 0.0]
         circle = dict(type='circle', normal=[0, 0, 1], toward=[1, 0, 0], turns=turns, ramp=1.5,
@@ -195,10 +204,10 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
         add(f'Wipe {name} row ({"rightward" if target > u else "leftward"})',
             (dict(tilted, radius=radius_m), dict(circle, radius=1e-6)))
         u = target
-        if index < 2:
+        if index < rows - 1:
             step = gap - gaps[index + 1]                                   # negative: backing out
             add('Step out to the next row', hold(.5), line((step, 0.), duration=max(3., abs(step) / STEP_M_S)), hold(.5))
-    back = gaps[0 if hover_hold_s is not None else 2] - EXIT_GAP_M
+    back = gaps[0 if hover_hold_s is not None else -1] - EXIT_GAP_M
     add('Lift off and back away', hold(1.), line((0., 0.), (0., 0., .08), 2.),
         line((back, 0.), duration=max(4., abs(back) / APPROACH_M_S)), hold(2.))
 
@@ -206,14 +215,18 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
 
     end = sum((np.array(b['by'][:2]) for _, b in moves if 'by' in b), np.zeros(2)) + sum(
         (np.array(b['drift'][:2]) for _, b in moves if 'drift' in b), np.zeros(2))
-    inverse = (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv().as_rotvec()
-    duration = round(float(max(8., np.linalg.norm(end) / APPROACH_M_S)), 2)
-    hand = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': duration,
-            'rotate': {'axis': [round(float(v), 6) for v in inverse / np.linalg.norm(inverse)],
-                       'angle_deg': round(float(np.degrees(np.linalg.norm(inverse))), 4)}}
-    body = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': duration}
-    if abs(yaw_rad) > 1e-6:
-        body['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(-math.degrees(yaw_rad), 4)}
+    hx, hy, hyaw = home or (0., 0., 0.)
+    delta = (Rotation.from_euler('z', hyaw) * (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv()).as_rotvec()
+    duration = round(float(max(8., np.linalg.norm(end - [hx, hy]) / APPROACH_M_S, abs(math.degrees(hyaw - yaw_rad)) / 4.)), 2)
+    carried_home = turn_z(hyaw, CARRY_POSE) - CARRY_POSE
+    hand = {'type': 'line', 'to': [round(float(hx + carried_home[0]), 5), round(float(hy + carried_home[1]), 5), 0.0],
+            'duration': duration}
+    if np.linalg.norm(delta) > 1e-9:
+        hand['rotate'] = {'axis': [round(float(v), 6) for v in delta / np.linalg.norm(delta)],
+                          'angle_deg': round(float(np.degrees(np.linalg.norm(delta))), 4)}
+    body = {'type': 'line', 'to': [round(float(hx), 5), round(float(hy), 5), 0.0], 'duration': duration}
+    if abs(hyaw - yaw_rad) > 1e-6:
+        body['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(hyaw - yaw_rad), 4)}
     add('Return to the start, then arms down', (hand, body), hold(1.))
 
     template = yaml.safe_load(TEMPLATE.read_text())
@@ -221,12 +234,13 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     options.update(base_reference_cost=1000, base_reference_yaw_cost=500)
     n, r = turn_z(yaw_rad, (1, 0)), turn_z(yaw_rad, (0, -1))
     corner = n * (gap_m + FRONT_M) + r * corner_right_m
-    at = lambda u, v: [round(float(c), 4) for c in corner + r * u + n * v]
+    at = lambda u, v: [round(float(c), 4) for c in corner + r * u + n * (v + v0_m)]
     view = dict(table_view or {}, area=[at(0, 0), at(width_m, 0), at(width_m, depth_m), at(0, depth_m)],
                 corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
                 width=width_m, depth=depth_m, leg=None if leg_right_m is None else at(leg_right_m, .02))
     if view.get('table'):
-        view['reach'] = reach_polygons_odom(view, leg_right_m, max_under_m)
+        sheet = dict(view, corner=[round(float(c), 4) for c in corner])      # u, v from the table edge, not from the area
+        view['reach'] = reach_polygons_odom(sheet, leg_right_m, max_under_m)
     return dict(name=f'wipe_area_{width_m:.2f}x{depth_m:.2f}', frame='start',
                 hands={'right': [hand for hand, _ in moves], 'left': 'hold'}, base=[base for _, base in moves],
                 options=options, stages=stages, area_view=view, park=True,

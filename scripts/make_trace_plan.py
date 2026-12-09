@@ -247,6 +247,52 @@ def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, s
                           base_sideways_m=round(float(np.ptp(base[:, 0])), 3)))
 
 
+def ink_rectangle(ink_uv, info, radius_m, leg_u_m, max_under_m=.11, max_sideways_m=.50, margin_m=.02, pad=None, tags_uv=(), tag_size_m=.10,
+                  tag_keepout_m=.03):
+    """The rectangle (u_lo, u_hi, v_lo, v_hi, ink_inside, ink_outside) that the circle rows will wipe: the bounding box of
+    the ink the robot can reach (plus a margin), cut down to what the rows can cover. ink_uv is [u, v] per mark pixel
+    or point; counts are of those points that end up inside / are left alone (out of reach or past the limits)."""
+    pad_depth, pad_width = pad or yaml.safe_load(ERASER.read_text())['pad_size_m']
+    ink = np.asarray(ink_uv, float)
+    reachable = ink[reach.contains(info, ink)]
+    if len(reachable) == 0:
+        raise ValueError('No marks inside the area the robot can reach')
+    reach_v = radius_m + pad_depth / 2
+    half = radius_m + pad_width / 2
+    u_lo, v_lo = reachable.min(axis=0) - margin_m
+    u_hi, v_hi = reachable.max(axis=0) + margin_m
+    v_lo = max(v_lo, 0.)
+    v_hi = min(v_hi, W.GRASP_AHEAD_M - W.FRONT_M + max_under_m + reach_v)      # the far row's chassis stays within max_under
+    width_cap = max_sideways_m + 2 * half
+    if leg_u_m is not None:       # the chassis, following the hand to the right edge, keeps clear of the right leg
+        width_cap = min(width_cap, leg_u_m - u_lo - W.LEG_CLEARANCE_M + W.HAND_RIGHT_M - W.CHASSIS_HALF_WIDTH_M + half)
+    u_hi = min(u_hi, u_lo + width_cap)
+    if u_hi - u_lo < 2 * half + .04:                     # the rows need some travel: widen about the middle
+        centre = (u_lo + u_hi) / 2
+        u_lo, u_hi = centre - half - .02, centre + half + .02
+    # Never wipe a tag (it is how the sheet is found): where the rectangle runs into one, cut it back on the side
+    # that gives up the fewer marks.
+    def lost(box):
+        return int(((ink[:, 0] >= box[0]) & (ink[:, 0] <= box[1]) & (ink[:, 1] >= box[2]) & (ink[:, 1] <= box[3])).sum())
+    for tu, tv in np.asarray(tags_uv, float).reshape(-1, 2):
+        keep = tag_size_m / 2 + tag_keepout_m
+        if not (u_lo < tu + keep and u_hi > tu - keep and v_lo < tv + keep and v_hi > tv - keep):
+            continue
+        cuts = []                                   # (marks lost, new box)
+        if tu - keep > u_lo + 2 * half:
+            cuts.append((lost((tu - keep, u_hi, v_lo, v_hi)), (u_lo, tu - keep, v_lo, v_hi)))
+        if tu + keep < u_hi - 2 * half:
+            cuts.append((lost((u_lo, tu + keep, v_lo, v_hi)), (tu + keep, u_hi, v_lo, v_hi)))
+        if tv - keep > v_lo + .05:
+            cuts.append((lost((u_lo, u_hi, tv - keep, v_hi)), (u_lo, u_hi, v_lo, tv - keep)))
+        if tv + keep < v_hi - .05:
+            cuts.append((lost((u_lo, u_hi, v_lo, tv + keep)), (u_lo, u_hi, tv + keep, v_hi)))
+        if cuts:
+            u_lo, u_hi, v_lo, v_hi = min(cuts, key=lambda c: c[0])[1]
+    inside = ((ink[:, 0] >= u_lo) & (ink[:, 0] <= u_hi) & (ink[:, 1] >= v_lo) & (ink[:, 1] <= v_hi)).sum()
+    return float(u_lo), float(u_hi), float(v_lo), float(v_hi), int(inside), int(len(ink) - inside)
+
+
 def build_approach(view, gap_m, yaw_rad, standoff_m, speed_m_s=W.APPROACH_M_S):
     """A plan that only drives the base straight toward the table, facing it, until its front is standoff_m from the edge,
     with the arms in the carry pose and the wrist unturned. The robot then looks at the sheet from there
@@ -279,7 +325,10 @@ def main():
     parser.add_argument('--table-file', required=True, help='the sensed table description (runs/<run>/sensed_table.yaml)')
     parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
     parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
-    parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v', help='v: zigzag across the line; circle: small circles whose centre follows the line')
+    parser.add_argument('--shape', choices=('v', 'circle', 'line', 'rect'), default='v', help='v: zigzag across the line; circle: small circles whose centre follows the line; rect: bound all the marks in a rectangle and wipe it in rows of circles')
+    parser.add_argument('--rect-radius', type=float, default=.08, help='rect: circle radius, m (the same as scripts/make_wipe_area.py)')
+    parser.add_argument('--rect-creep', type=float, default=.03, help='rect: metres along the row per turn')
+    parser.add_argument('--margin', type=float, default=.02, help='rect: extra margin around the marks, m')
     parser.add_argument('--radius', type=float, default=.064, help='circle radius, m: 80%% of the original wipe circle (0.08)')
     parser.add_argument('--advance', type=float, default=.03, help='circles: metres of line per turn')
     parser.add_argument('--circle-time', type=float, default=4.5, help='circles: seconds per turn')
@@ -329,15 +378,21 @@ def main():
     found = None
     if args.squiggle_file:
         full = np.asarray(json.loads(Path(args.squiggle_file).read_text()), float)
+        ink = full
     else:
         import dirt_map
         evidence = args.evidence or str(Path(args.table_file).with_name(Path(args.table_file).stem + '_evidence'))
         found = dirt_map.marks_from_evidence(evidence, view, value_drop=args.value_drop, saturation=args.saturation)
-        full = dirt_map.squiggle(found['mask'], found['u0'], found['v0'])
+        rows, cols = np.nonzero(found['mask'])
+        ink = np.c_[found['u0'] + cols * found['res'], found['v0'] + rows * found['res']]
+        full = ink if args.shape == 'rect' else dirt_map.squiggle(found['mask'], found['u0'], found['v0'])
         view['dirt'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, c)]
                         for c in dirt_map.contours_uv(found['mask'], found['u0'], found['v0'])]
         print(f"tags registered to {found['registration_mm']:.1f} mm; {int(found['mask'].sum())} mark pixels "
               f"({found['mask'].sum() * 4 / 100:.0f} cm2)")
+    if args.shape == 'rect':
+        return rect_plan(args, view, info, found, ink, gap, corner_right, yaw, leg_u, drop, table_view,
+                         evidence if found is not None else None)
     if len(full) < 10:
         raise SystemExit('No line found on the sheet: draw one with a dark or coloured marker, or lower --value-drop')
     inside, left_out = longest_inside(full, info, args.radius if args.shape == 'circle' else 0.)
@@ -367,6 +422,43 @@ def main():
     p = document['plan']
     print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "
           f"{p['trace_s']:.0f} s at {100 * p['speed_m_s']:.1f} cm/s ({p['strokes_per_s']:.1f} strokes/s); base slides {100 * p['base_sideways_m']:.0f} cm sideways")
+
+
+def rect_plan(args, view, info, found, ink, gap, corner_right, yaw, leg_u, drop, table_view, evidence):
+    """Everything written on the sheet: bound the reachable marks in a rectangle and wipe it in as many rows of
+    circles as its depth needs (make_wipe_area's plan, over just that rectangle)."""
+    try:
+        u_lo, u_hi, v_lo, v_hi, inside, outside = ink_rectangle(ink, info, args.rect_radius, leg_u, args.max_under,
+                                                                args.max_sideways, args.margin,
+                                                                tags_uv=reach.to_uv(view, [t[1:3] for t in table_view.get('tags', [])]) if table_view.get('tags') else (),
+                                                                tag_size_m=table_view.get('tag_size', .10))
+    except ValueError as error:
+        raise SystemExit(f'{error}: draw inside the solid area shown on the monitor')
+    width, depth = u_hi - u_lo, v_hi - v_lo
+    home = tuple(float(v) for v in args.home.split(','))
+    document = W.build(width, depth, gap, corner_right + u_lo, None if leg_u is None else leg_u - u_lo, args.rect_radius,
+                       args.rect_creep, args.circle_time, args.max_under, pitch_deg=args.pitch, yaw_rad=yaw,
+                       table_view=table_view, drop_m=drop, v0_m=v_lo, home=home)
+    area = document['area_view']
+    area['reach'] = view['reach']
+    if 'dirt' in view:
+        area['dirt'] = view['dirt']
+    document['name'] = f'trace_rect_{width:.2f}x{depth:.2f}'
+    left_pct = 100 * outside / max(inside + outside, 1)
+    document['plan'].update(shape='rect', rect_uv=[round(u_lo, 4), round(v_lo, 4), round(u_hi, 4), round(v_hi, 4)],
+                            rows=len(document['plan']['row_centres_v']), left_out_pct=round(left_pct, 1))
+    document['plan']['coverage_pct'] = round(100 * W.coverage(document), 1)
+    if evidence is not None:
+        import dirt_map
+        box = np.array([[u_lo, v_lo], [u_hi, v_lo], [u_hi, v_hi], [u_lo, v_hi], [u_lo, v_lo]])
+        dense = np.concatenate([np.linspace(a, b, 30) for a, b in zip(box[:-1], box[1:])])
+        contours = dirt_map.contours_uv(found['mask'], found['u0'], found['v0'])
+        dirt_map.overlay_on_frame(evidence, found['H'], [*[(c, (255, 255, 255), 1) for c in contours], (dense, (0, 0, 255), 3)],
+                                  Path(args.output).with_name('plan_overlay.jpg'))
+    Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
+    p = document['plan']
+    print(f"marks fill {100 * width:.0f} x {100 * depth:.0f} cm of the sheet ({left_pct:.0f}% of the marks are out of reach and will be "
+          f"left alone): {p['rows']} rows of circles, {100 * p['sideways_travel']:.0f} cm sideways per row, nominal pad coverage {p['coverage_pct']:.0f}%")
 
 
 if __name__ == '__main__':

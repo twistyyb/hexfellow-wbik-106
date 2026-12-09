@@ -181,3 +181,50 @@ def test_plan_returns_to_the_given_home_pose_not_the_plan_start():
     assert np.allclose(final.position[:2], start[:2] + home[:2] + turned - carry, atol=1e-4)
     yaw = np.arctan2(final.rotation[1, 0], final.rotation[0, 0])
     assert yaw == pytest.approx(home[2], abs=1e-3) and abs(final.rotation[2, 0]) < 1e-3     # upright again, facing home
+
+
+def sheet_reach():
+    return reach.reach_mask(reach.to_uv(VIEW, VIEW['table']), None, .11)
+
+
+def test_rectangle_bounds_everything_reachable_with_a_margin():
+    ink = np.array([[.2, .1], [.45, .12], [.3, .3], [.25, .28]])
+    u_lo, u_hi, v_lo, v_hi, inside, outside = T.ink_rectangle(ink, sheet_reach(), .08, None)
+    assert (u_lo, u_hi, v_lo, v_hi) == pytest.approx((.18, .47, .08, .32))
+    assert (inside, outside) == (4, 0)
+
+
+def test_rectangle_leaves_unreachable_marks_alone_and_stops_before_tags():
+    ink = np.array([[.2, .1], [.4, .2], [.5, .9]])                 # the last one is far past the reach
+    *box, inside, outside = T.ink_rectangle(ink, sheet_reach(), .08, None)
+    assert box[3] < .4 and (inside, outside) == (2, 1)
+    tag_uv = reach.to_uv(VIEW, [[1.05, -.05]])                      # a tag in the near left corner of the sheet
+    ink = np.array([[.02, .02], [.4, .2], [.45, .25]])
+    u_lo, u_hi, v_lo, v_hi, inside, outside = T.ink_rectangle(ink, sheet_reach(), .08, None, tags_uv=tag_uv)
+    keep = .05 + .03
+    assert not (u_lo < tag_uv[0, 0] + keep and v_lo < tag_uv[0, 1] + keep)       # clear of the tag
+    assert inside == 2 and outside == 1
+
+
+def test_a_deep_area_gets_more_rows_and_the_usual_one_still_gets_three():
+    import make_wipe_area as W
+    z = dict(table=VIEW['table'])
+    three = W.build(.5, .5, .4, 0., None, table_view=z)
+    assert len(three['plan']['row_centres_v']) == 3
+    deep = W.build(.5, .5, .4, 0., None, table_view=z, rows=5)
+    assert len(deep['plan']['row_centres_v']) == 5
+    near = W.build(.5, .3, .4, 0., None, table_view=z, v0_m=.05)
+    assert near['plan']['row_centres_v'] == pytest.approx([.1625, .1375])
+    assert near['area_view']['depth'] == pytest.approx(.3)
+    assert near['area_view']['area'][0][0] == pytest.approx(.4 + W.FRONT_M + .05)     # the area starts .05 in from the edge
+
+
+def test_rect_plan_returns_home_and_covers_the_rectangle():
+    import make_wipe_area as W
+    home = (-.13, .02, .03)
+    document = W.build(.45, .30, .40, 0., None, table_view=dict(table=VIEW['table']), v0_m=.05, home=home, yaw_rad=.01)
+    assert document['stages'][-1][0].startswith('Return to the start')
+    z = (np.zeros(3), np.eye(3))
+    base = trajectory_from_spec({'frame': 'start', 'hands': {'right': document['base'], 'left': 'hold'}}, {'right': z, 'left': z})
+    assert np.allclose(base.sample(base.duration)['right'].position[:2], home[:2], atol=1e-6)
+    assert W.coverage(document) > .9
