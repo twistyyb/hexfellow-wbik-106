@@ -73,3 +73,36 @@ def test_refuses_wiping_away_from_the_object_and_a_steep_tilt_over_a_low_object(
         pick.build([0.85, 0.25, TABLE + 0.018], LIFT, FORWARD, tilt_deg=75., table_height_m=TABLE)
     cap = pick.build([0.85, 0.25, TABLE + 0.018], LIFT, FORWARD, tilt_deg=pick.LOW_TILT_DEG, table_height_m=TABLE)
     assert "all the clearance" in pick.clearance_note(cap)
+
+
+def _pick_place():
+    spec = importlib.util.spec_from_file_location("make_pick_place", WORKSPACE / "scripts/make_pick_place.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _table(x, yaw=0.):
+    return {"table": {"pose_odometry_xyyaw": [x, -0.1, yaw], "size_m": [0.57, 0.9]}}
+
+
+def test_pick_place_drives_in_to_reach_and_back_out_to_the_start():
+    place = _pick_place()
+    top = [1.105, 0.217, TABLE + 0.09]
+    drive = place.approach(_table(1.257), top, LIFT)
+    assert drive[0] == pytest.approx(top[0] - place.REACH_AHEAD_M)
+    document = place.build(top, LIFT, drive, table_height_m=TABLE)
+    for hand in document["hands"].values():
+        moved = sum(np.asarray(s["by"][:2]) for s in hand if s["type"] == "line" and "by" in s and s["by"][2] == 0.)
+        assert np.allclose(moved, 0.)
+    assert [kind for _, kind in pick.gripper_events(document)] == ["open", "close", "open"]
+
+
+def test_pick_place_refuses_a_start_too_close_or_turned_and_stops_short_of_the_edge():
+    place = _pick_place()
+    with pytest.raises(ValueError, match="at least 0.3 m back"):
+        place.approach(_table(0.85), [0.8, 0.1, TABLE + 0.09], LIFT)
+    with pytest.raises(ValueError, match="square the robot"):
+        place.approach(_table(1.257, yaw=0.1), [1.105, 0.2, TABLE + 0.09], LIFT)
+    forward, _ = place.approach(_table(1.0), [1.3, 0.2, TABLE + 0.09], LIFT)
+    assert 1.0 - 0.285 - place.FRONT_M - forward == pytest.approx(place.END_GAP_M)
