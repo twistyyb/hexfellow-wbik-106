@@ -9,20 +9,38 @@ the base slides, slides back, puts it down and drives back out to the start (scr
 --object X Y skips the camera (simulation, or a tape-measured position).
 """
 import argparse
+import math
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_pick_place as place  # noqa: E402
 import make_pick_wipe as pick  # noqa: E402
+import make_wipe_area as area  # noqa: E402
+from hexfellow_deploy.trajectory import trajectory_from_spec  # noqa: E402
 from plan_pick_place import TABLE_HEIGHT_M, WIDE_GREY_HSV  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OBJECT_HEIGHT_M = .09
+SHEET_MARGIN_M = .03            # the eraser's swept edge stays this far inside the sheet
+MAX_INWARD_M = .10              # the right hand may move this far toward the left hand (arms stay ~0.3 m apart)
 WIPE_M, CREEP_M = -.45, .045   # the right pad starts ~0.46 m right of the object and passes its spot; 10 circles, 45 s
+
+
+def outside_sheet(document, table, inset_m):
+    """How far right of the sheet's inset right edge the eraser's wipe path reaches (m, 0 if inside)."""
+    p, R = pick.carry_pose(document['pick']['lift_m'])
+    trajectory = trajectory_from_spec(document, {'left': (p, R), 'right': (p * [1, -1, 1], R)}, base_xy_yaw=np.zeros(3))
+    start, end = next((s[1], s[2]) for s in document['stages'] if s[0].startswith('Wipe'))
+    x, y, yaw = table['table']['pose_odometry_xyyaw']
+    across = np.array([-math.sin(yaw), math.cos(yaw)])          # the table's left
+    half = table['table']['size_m'][1] / 2
+    lefts = [(trajectory.sample(t)['right'].position[:2] - [x, y]) @ across for t in np.arange(start, end, .1)]
+    return float(max(0., -half + inset_m - min(lefts)))
 
 
 def main():
@@ -44,10 +62,22 @@ def main():
                            '--hsv', *WIDE_GREY_HSV, '--out', str(detected)], cwd=ROOT).returncode:
             return 1
         top = yaml.safe_load(detected.read_text())['grasp_point_odometry_m']
-    forward, lateral = place.approach(yaml.safe_load(a.table_file.read_text()), top, a.lift)
-    document = pick.build(top, a.lift, forward, a.right, a.creep, pattern='circles', tilt_deg=place.TILT_DEG,
-                          depth_m=place.DEPTH_M, table_height_m=a.table_height, lateral_m=lateral,
-                          correction_m=place.HAND_CORRECTION_M, drive_back=True)
+    table = yaml.safe_load(a.table_file.read_text())
+    forward, lateral = place.approach(table, top, a.lift)
+    eraser = yaml.safe_load(area.ERASER.read_text())
+    drop, _ = area.touch_drop(table['table']['surface_height_m'], True, a.lift, eraser['wipe']['height_offset_m'],
+                              eraser['wipe'].get('press_m', 0.))
+    build = lambda inward: pick.build(
+        top, a.lift, forward, a.right, a.creep, pattern='circles', tilt_deg=place.TILT_DEG, depth_m=place.DEPTH_M,
+        table_height_m=a.table_height, lateral_m=lateral, correction_m=place.HAND_CORRECTION_M, drive_back=True,
+        right_drop_m=drop, right_inward_m=inward)
+    document = build(0.)
+    short = outside_sheet(document, table, eraser['pad_size_m'][1] / 2 + pick.wipe.CIRCLE_RADIUS_M + SHEET_MARGIN_M)
+    if short > MAX_INWARD_M:
+        raise SystemExit(f'the eraser would start {100 * short:.0f} cm too far right for the sheet: move the object '
+                         f'{100 * (short - MAX_INWARD_M) + 1:.0f} cm to the left')
+    if short > 0:
+        document = build(short)
     a.output.write_text(yaml.safe_dump(document, sort_keys=False))
     events = ', '.join(f'{kind} at {t:.1f} s' for t, kind in pick.gripper_events(document))
     print(f'pick-wipe: object at {[round(v, 3) for v in top]}, base {forward:.2f} m in and {lateral:+.2f} m left, wipe '
