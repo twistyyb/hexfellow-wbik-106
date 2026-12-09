@@ -57,7 +57,10 @@ def main():
             return abort('Table sensing failed (see above).')
         log_event(run, 'sensing_done')
     pending = run / 'plan.pending.yaml'
-    if not polite(['scripts/make_wipe_area.py', '--lift', f'{lift:.4f}', *plan_args, '--table-file', str(table),
+    plan_script = os.environ.get('PLAN_SCRIPT', 'scripts/make_wipe_area.py')
+    evidence = table.with_name(table.stem + '_evidence')
+    extra = ['--evidence', str(evidence)] if 'trace' in plan_script and evidence.is_dir() else []
+    if not polite([plan_script, '--lift', f'{lift:.4f}', *plan_args, *extra, '--table-file', str(table),
                    '--output', str(pending)]):
         return abort('No plan from that table position (see above).')
     if args.track_table:

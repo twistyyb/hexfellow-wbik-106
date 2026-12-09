@@ -17,6 +17,7 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_wipe_side import ERASER, TEMPLATE, PITCH_DOWN_DEG, lift_for_table  # noqa: E402
+from reach import reach_polygons_odom  # noqa: E402
 
 FRONT_M = .309                 # chassis front ahead of the base centre
 GRASP_AHEAD_M = .5659          # grasp point ahead of the base centre at mid-circle (carry .5059 + .06)
@@ -56,6 +57,8 @@ def rotated(segment, yaw):
         if key in segment:
             xy = turn_z(yaw, segment[key][:2])
             segment[key] = [round(float(xy[0]), 5), round(float(xy[1]), 5), segment[key][2]]
+    if 'points' in segment:
+        segment['points'] = [[round(float(c), 5) for c in (*turn_z(yaw, p[:2]), p[2])] for p in segment['points']]
     return segment
 
 
@@ -84,6 +87,22 @@ def table_geometry(path, yaw_correct_rad=0.):
                 tag_size=document.get('markers', {}).get('size_m', .1), height=table['surface_height_m'],
                 sensed=bool(document.get('sensed')))
     return float(corner @ n) - FRONT_M, float(-(corner @ t)), float(yaw), float(table['surface_height_m']), view
+
+
+def touch_drop(height_m, sensed, lift, offset, press):
+    """How far the hand comes down from the carry pose to the touch height: sensed height + offset - press when the table
+    is sensed and a lift is known, else the fixed calibrated drop plus the press."""
+    if lift is None or not sensed or offset is None:
+        return DROP_M + press, None
+    touch = height_m + offset - press
+    drop = CARRY_Z_AT_LIFT_0_M + lift - touch
+    print(f'hand touches at {touch:.3f} m (sensed {height_m:.3f} + offset {offset:.3f} - press {press:.3f}); '
+          f'comes down {100 * drop:.1f} cm from the carry pose at lift {lift:.3f} m')
+    if not DROP_RANGE_M[0] <= drop <= DROP_RANGE_M[1]:
+        better = touch - CARRY_Z_AT_LIFT_0_M + DROP_M
+        raise SystemExit(f'That is {100 * drop:.0f} cm down from the carry pose, outside '
+                         f'{100 * DROP_RANGE_M[0]:.0f}-{100 * DROP_RANGE_M[1]:.0f} cm: restart with --lift {better:.3f}')
+    return drop, touch
 
 
 def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None, radius_m=.08, creep_m=.03,
@@ -206,6 +225,8 @@ def build(width_m=.7, depth_m=.5, gap_m=.30, corner_right_m=0., leg_right_m=None
     view = dict(table_view or {}, area=[at(0, 0), at(width_m, 0), at(width_m, depth_m), at(0, depth_m)],
                 corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
                 width=width_m, depth=depth_m, leg=None if leg_right_m is None else at(leg_right_m, .02))
+    if view.get('table'):
+        view['reach'] = reach_polygons_odom(view, leg_right_m, max_under_m)
     return dict(name=f'wipe_area_{width_m:.2f}x{depth_m:.2f}', frame='start',
                 hands={'right': [hand for hand, _ in moves], 'left': 'hold'}, base=[base for _, base in moves],
                 options=options, stages=stages, area_view=view, park=True,
@@ -269,15 +290,7 @@ def main():
         print(f"table from {args.table_file} ({'sensed' if view['sensed'] else 'NOMINAL, not sensed'}): surface "
               f'{height:.3f} m, near edge {gap:.2f} m ahead of the base front, corner {-corner_right:+.2f} m left, '
               f'turned {math.degrees(yaw):+.1f} deg')
-        if args.lift is not None and view['sensed'] and args.height_offset is not None:
-            touch = height + args.height_offset - args.press
-            drop = CARRY_Z_AT_LIFT_0_M + args.lift - touch
-            print(f'hand touches at {touch:.3f} m (sensed {height:.3f} + offset {args.height_offset:.3f} - press '
-                  f'{args.press:.3f}); comes down {100 * drop:.1f} cm from the carry pose at lift {args.lift:.3f} m')
-            if not DROP_RANGE_M[0] <= drop <= DROP_RANGE_M[1]:
-                better = touch - CARRY_Z_AT_LIFT_0_M + DROP_M
-                raise SystemExit(f'That is {100 * drop:.0f} cm down from the carry pose, outside '
-                                 f'{100 * DROP_RANGE_M[0]:.0f}-{100 * DROP_RANGE_M[1]:.0f} cm: restart with --lift {better:.3f}')
+        drop, _ = touch_drop(height, view['sensed'], args.lift, args.height_offset, args.press)
     corner_right += args.area_right
     leg_right = None if args.leg_right is None else args.leg_right - args.area_right   # from the area corner
     document = build(args.width, args.depth, gap, corner_right, leg_right, args.radius, args.creep,

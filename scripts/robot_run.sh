@@ -106,6 +106,10 @@ if [ -n "${recorder:-}" ]; then
   tail -n 1 "runs/record_$stamp.log"
 fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"
+# How much of the marks were cleaned: a second look at the sheet after the run (VERIFY=1; scripts/trace_line.sh sets it).
+if [ -n "${VERIFY:-}" ] && [ "$mode" = robot ] && [ -n "$sense" ]; then
+  .venv/bin/python scripts/verify_clean.py "runs/$name" 2>&1 | tee -a "runs/$name.log" || true
+fi
 # Figures data (CSV, plots) for the run, niced and in the background so the next run isn't held up.
 if [ -f "runs/$name/control.jsonl" ]; then
   nohup nice -n 15 .venv/bin/python scripts/export_run.py "runs/$name" > "runs/$name.export.log" 2>&1 < /dev/null &

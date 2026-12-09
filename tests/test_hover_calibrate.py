@@ -34,3 +34,21 @@ def test_deeper_drop_and_the_hover_stop_change_the_plan():
 def test_pitch_outside_the_wrist_range_is_refused():
     with pytest.raises(ValueError):
         make_wipe_area.build(pitch_deg=54.)
+
+
+def test_path_segment_is_smooth_starts_and_ends_at_rest_and_reaches_its_last_point():
+    import numpy as np
+    from hexfellow_deploy.trajectory.trajectory import SegmentTrajectory
+    points = [[0, 0, 0], [.02, .01, 0], [.04, -.01, 0], [.06, .01, 0], [.08, 0, 0]]
+    trajectory = SegmentTrajectory({'hands': {'right': [{'type': 'path', 'points': points, 'duration': 6.}]}},
+                                   {side: (np.zeros(3), np.eye(3)) for side in ('left', 'right')})
+    assert np.allclose(trajectory.sample(0.)['right'].linear_velocity, 0, atol=1e-9)
+    assert np.allclose(trajectory.sample(6.)['right'].position, [.08, 0, 0], atol=1e-9)
+    assert np.allclose(trajectory.sample(6.)['right'].linear_velocity, 0, atol=1e-9)
+    speeds = [np.linalg.norm(trajectory.sample(t)['right'].linear_velocity) for t in np.linspace(0, 6, 61)]
+    assert max(speeds) < .1
+    # velocity matches the numerical derivative of position
+    h = 1e-4
+    t = 3.1
+    numeric = (trajectory.sample(t + h)['right'].position - trajectory.sample(t - h)['right'].position) / (2 * h)
+    assert np.allclose(numeric, trajectory.sample(t)['right'].linear_velocity, atol=1e-5)

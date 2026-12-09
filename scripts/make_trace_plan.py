@@ -1,0 +1,296 @@
+"""Follow a drawn line with small strokes: find the squiggle on the sheet from the head camera and wipe along it.
+
+    scripts/trace_line.sh robot [--shape v|circle|line] [--amplitude 0.015] [--period 0.03]
+
+The run senses the table (scripts/sense_table_zed.py keeps the frame and tag detections), the tags register the frame on
+the sheet, the longest mark becomes a centre line, and the hand weaves along it: V strokes (a triangle wave across the
+line), small circles, or a plain line. Only the part of the line the hand can reach (scripts/reach.py: the chassis may not
+pass the table's leg or go far under the table) is followed; the rest is reported and left alone. The base follows the
+line's smooth centre; the arm covers the weave. There is no full-area fallback: with no mark in reach, no plan.
+
+Without a camera (simulation): --squiggle-file points.json, a list of [u, v] in metres on the sheet (u right, v inward from
+the area corner).
+"""
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import yaml
+from scipy.spatial.transform import Rotation
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_wipe_area as W  # noqa: E402
+import reach  # noqa: E402
+from make_wipe_side import ERASER, TEMPLATE  # noqa: E402
+
+SPEED_M_S = .03                # along the weaving path (slower if the corners would need more than ACCEL_M_S2)
+ACCEL_M_S2 = .10               # the wipe circles at 4.5 s per turn need 0.16; this lands near that after the spline
+STEP_M = .002
+
+
+def resample(points, step=STEP_M):
+    pts = np.asarray(points, float)
+    arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    s = np.arange(0, arc[-1], step)
+    return np.c_[np.interp(s, arc, pts[:, 0]), np.interp(s, arc, pts[:, 1])]
+
+
+def longest_inside(points, info):
+    """(the longest run of points inside the writable area, metres of line left out)."""
+    inside = reach.contains(info, points)
+    best, start = (0, 0), None
+    for i, ok in enumerate(np.r_[inside, False]):
+        if ok and start is None:
+            start = i
+        elif not ok and start is not None:
+            best = max(best, (i - start, start))
+            start = None
+    count, first = best
+    total = float(np.sum(np.linalg.norm(np.diff(points, axis=0), axis=1)))
+    kept = float(np.sum(np.linalg.norm(np.diff(points[first:first + count], axis=0), axis=1))) if count > 1 else 0.
+    return points[first:first + count], total - kept
+
+
+def longest_within_span(points, span_m):
+    """The longest stretch of the line whose sideways extent (u) is at most span_m: the base can only slide so far."""
+    from collections import deque
+    u, low, high, best, start = points[:, 0], deque(), deque(), (0, 0), 0
+    for i in range(len(u)):
+        while low and u[low[-1]] >= u[i]:
+            low.pop()
+        low.append(i)
+        while high and u[high[-1]] <= u[i]:
+            high.pop()
+        high.append(i)
+        while u[high[0]] - u[low[0]] > span_m:
+            start += 1
+            while low[0] < start:
+                low.popleft()
+            while high[0] < start:
+                high.popleft()
+        best = max(best, (i - start + 1, start))
+    return points[best[1]:best[1] + best[0]]
+
+
+def weave(centre, shape, amplitude_m, period_m):
+    """The hand's path along a centre line: points at STEP_M along it, offset across (V) or around (circle) it."""
+    s = np.arange(len(centre)) * STEP_M
+    tangent = np.gradient(centre, axis=0)
+    tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+    normal = np.c_[-tangent[:, 1], tangent[:, 0]]
+    theta = 2 * math.pi * s / period_m
+    if shape == 'v':
+        offset = (amplitude_m * 2 / math.pi * np.arcsin(np.sin(theta)))[:, None] * normal
+    elif shape == 'circle':
+        along = min(amplitude_m, .6 * period_m / (2 * math.pi))      # never back up along the line: circles stay smooth
+        offset = (amplitude_m * np.sin(theta))[:, None] * normal + (along * (np.cos(theta) - 1))[:, None] * tangent
+    elif shape == 'line':
+        return centre.copy()
+    else:
+        raise ValueError(f"--shape must be v, circle or line, not {shape!r}")
+    path = centre + offset
+    sigma = max(1., .25 * period_m / STEP_M)               # round the corners of the V
+    radius = int(3 * sigma)
+    kernel = np.exp(-.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    kernel /= kernel.sum()
+    padded = np.pad(path, ((radius, radius), (0, 0)), mode='reflect', reflect_type='odd')
+    smooth = np.c_[np.convolve(padded[:, 0], kernel, 'valid'), np.convolve(padded[:, 1], kernel, 'valid')]
+    smooth[0], smooth[-1] = path[0], path[-1]
+    return smooth
+
+
+def base_centre(centre, u_max, v_max, arm_reach_m):
+    """The smooth line the base follows: the centre line, low-passed as hard as the arm's reach allows, with the
+    hand-point kept inside what the chassis allows. Returns the nominal hand points (one per centre point)."""
+    last = None
+    for window in (.50, .30, .20, .10, .05, 0.):
+        if window == 0:
+            smooth = centre.copy()
+        else:
+            sigma = window / 2 / STEP_M
+            radius = int(3 * sigma)
+            kernel = np.exp(-.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+            kernel /= kernel.sum()
+            padded = np.pad(centre, ((radius, radius), (0, 0)), mode='reflect', reflect_type='odd')
+            smooth = np.c_[np.convolve(padded[:, 0], kernel, 'valid'), np.convolve(padded[:, 1], kernel, 'valid')]
+        smooth = np.c_[np.minimum(smooth[:, 0], u_max), np.minimum(smooth[:, 1], v_max)]
+        last = smooth
+        if np.max(np.linalg.norm(centre - smooth, axis=1)) <= arm_reach_m - .005:
+            return smooth
+    return last
+
+
+def build_trace(centre_uv, view, gap_m, corner_right_m, yaw_rad, leg_u_m=None, shape='v', amplitude_m=.015,
+                period_m=.03, speed_m_s=SPEED_M_S, pitch_deg=W.PITCH_DOWN_DEG, drop_m=W.DROP_M, max_under_m=.11,
+                max_sideways_m=.50):
+    """A plan document following centre_uv (an ordered [u, v] polyline already inside the writable area)."""
+    centre = resample(centre_uv)
+    if len(centre) < 10:
+        raise ValueError('The line is shorter than 2 cm: nothing to follow')
+    hand = weave(centre, shape, amplitude_m, period_m)
+    hand_arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(hand, axis=0), axis=1))]
+    u_max, v_max = reach.hand_limits(leg_u_m, max_under_m)
+    nominal = base_centre(centre, u_max, v_max, reach.ARM_REACH_M)
+    base = nominal - [reach.HAND_RIGHT_M, reach.GRASP_AHEAD_M]
+    if np.ptp(base[:, 0]) > max_sideways_m + 1e-9:
+        raise ValueError(f'The base needs {100 * np.ptp(base[:, 0]):.0f} cm of sideways travel to follow this line; the limit is '
+                         f'{100 * max_sideways_m:.0f} cm')
+    start_u = -corner_right_m
+    forward, left = (lambda gap: gap_m - gap), (lambda u: -(u - start_u))
+    B0, P0 = base[0], hand[0]
+    gap0 = -(B0[1] + W.FRONT_M)
+    pre = max(W.PRE_GAP_M, gap0)
+    if gap_m - W.CHASSIS_HALF_WIDTH_M * abs(math.sin(yaw_rad)) < .30 - 1e-9:
+        raise ValueError('The base front must start at least 0.30 m from the table: move back, or give --gap')
+    even = resample(hand, STEP_M)                        # circles double back, so measure the bend at even spacing
+    second = np.gradient(np.gradient(even, STEP_M, axis=0), STEP_M, axis=0)
+    bend = float(np.max(np.linalg.norm(second, axis=1)))                       # peak curvature, 1/m
+    speed_m_s = min(speed_m_s, math.sqrt(ACCEL_M_S2 / bend)) if bend > 1e-6 else speed_m_s
+    duration = round(float(max(8., hand_arc[-1] / speed_m_s)), 2)
+    progress = np.round(hand_arc / hand_arc[-1], 7)
+    axes = lambda pts, origin: [[round(float(dv), 5), round(float(-du), 5), 0.0] for du, dv in np.asarray(pts) - origin]
+
+    moves, stages, t = [], [], 0.
+
+    def add(label, *new):
+        nonlocal t
+        length = sum(h['duration'] for h, _ in new)
+        moves.extend(new)
+        if stages and stages[-1][0] == label:
+            stages[-1][2] = round(t + length, 2)
+        else:
+            stages.append([label, round(t, 2), round(t + length, 2)])
+        t += length
+
+    position = np.array([forward(pre), left(B0[0])])
+    arm_x = (P0[1] - B0[1]) - W.CARRY_POSE[0]
+    extra_right = (P0[0] - B0[0]) - reach.HAND_RIGHT_M
+    shift = W.turn_z(yaw_rad, position)
+    carried = W.turn_z(yaw_rad, W.CARRY_POSE) - W.CARRY_POSE + W.turn_z(yaw_rad, (arm_x, -extra_right))
+    rotation = Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)
+    vector = rotation.as_rotvec()
+    approach_s = round(float(max(8., np.linalg.norm(position) / W.APPROACH_M_S, abs(math.degrees(yaw_rad)) / 4.)), 2)
+    hand_move = {'type': 'line', 'by': [round(float(shift[0] + carried[0]), 5), round(float(shift[1] + carried[1]), 5),
+                                        round(-(drop_m - W.HOVER_M), 5)],
+                 'rotate': {'axis': [round(float(v), 6) for v in vector / np.linalg.norm(vector)],
+                            'angle_deg': round(float(np.degrees(np.linalg.norm(vector))), 4)},
+                 'duration': approach_s}
+    body_move = {'type': 'line', 'by': [round(float(shift[0]), 5), round(float(shift[1]), 5), 0.0], 'duration': approach_s}
+    if abs(yaw_rad) > 1e-6:
+        body_move['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(math.degrees(yaw_rad), 4)}
+    add('Approach: drive to face the table, turn wrist', W.hold(1.), (hand_move, body_move))
+    first = len(moves)
+    into = forward(gap0) - position[0]
+    add(f'Go straight in to {100 * -gap0:.0f} cm under the edge' if gap0 < 0 else 'Go straight in',
+        W.line((into, 0.), duration=max(3., abs(into) / W.APPROACH_M_S)), W.hold(2.),
+        W.line((0., 0.), (0., 0., -W.HOVER_M), 2.5), W.hold(.5))
+    add(f'Wipe: follow the line with {"V strokes" if shape == "v" else shape + "s"}',
+        ({'type': 'path', 'points': axes(hand, P0), 'progress': progress.tolist(), 'duration': duration, 'ramp': 1.5},
+         {'type': 'path', 'points': axes(base, B0), 'progress': progress.tolist(), 'duration': duration, 'ramp': 1.5}))
+    back = -(base[-1][1] + W.FRONT_M) - W.EXIT_GAP_M
+    add('Lift off and back away', W.hold(1.), W.line((0., 0.), (0., 0., .08), 2.),
+        W.line((back, 0.), duration=max(4., abs(back) / W.APPROACH_M_S)), W.hold(2.))
+    moves[first:] = [(W.rotated(h, yaw_rad), W.rotated(b, yaw_rad)) for h, b in moves[first:]]
+
+    end = sum((np.array(b['by'][:2]) for _, b in moves if 'by' in b), np.zeros(2)) + sum(
+        (np.array(b['points'][-1][:2]) for _, b in moves if 'points' in b), np.zeros(2))
+    inverse = (Rotation.from_euler('z', yaw_rad) * Rotation.from_euler('y', pitch_deg, degrees=True)).inv().as_rotvec()
+    home_s = round(float(max(8., np.linalg.norm(end) / W.APPROACH_M_S)), 2)
+    hand_home = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': home_s,
+                 'rotate': {'axis': [round(float(v), 6) for v in inverse / np.linalg.norm(inverse)],
+                            'angle_deg': round(float(np.degrees(np.linalg.norm(inverse))), 4)}}
+    body_home = {'type': 'line', 'to': [0.0, 0.0, 0.0], 'duration': home_s}
+    if abs(yaw_rad) > 1e-6:
+        body_home['rotate'] = {'axis': [0, 0, 1], 'angle_deg': round(-math.degrees(yaw_rad), 4)}
+    add('Return to the start, then arms down', (hand_home, body_home), W.hold(1.))
+
+    template = yaml.safe_load(TEMPLATE.read_text())
+    options = {k: v for k, v in template['options'].items() if not k.startswith('base_reference')}
+    options.update(base_reference_cost=1000, base_reference_yaw_cost=500)
+    return dict(name=f'trace_line_{shape}', frame='start',
+                hands={'right': [h for h, _ in moves], 'left': 'hold'}, base=[b for _, b in moves],
+                options=options, stages=stages, area_view=view, park=True,
+                plan=dict(shape=shape, line_m=round(float(np.sum(np.linalg.norm(np.diff(centre, axis=0), axis=1))), 3),
+                          path_m=round(float(hand_arc[-1]), 3), trace_s=duration, speed_m_s=round(speed_m_s, 4),
+                          base_sideways_m=round(float(np.ptp(base[:, 0])), 3)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    wipe = yaml.safe_load(ERASER.read_text()).get('wipe', {})
+    parser.add_argument('--table-file', required=True, help='the sensed table description (runs/<run>/sensed_table.yaml)')
+    parser.add_argument('--evidence', help="the sensing frame and tag detections (default: <table-file stem>_evidence)")
+    parser.add_argument('--squiggle-file', help='JSON list of [u, v] sheet points instead of the camera (simulation)')
+    parser.add_argument('--shape', choices=('v', 'circle', 'line'), default='v')
+    parser.add_argument('--amplitude', type=float, default=.015, help='half-width of the weave, m')
+    parser.add_argument('--period', type=float, default=.03, help='length of one V or circle along the line, m')
+    parser.add_argument('--speed', type=float, default=SPEED_M_S, help='hand speed along the weave, m/s')
+    parser.add_argument('--width', type=float, default=.7)
+    parser.add_argument('--depth', type=float, default=.5)
+    parser.add_argument('--gap', type=float, default=.30)
+    parser.add_argument('--area-right', type=float, default=W.LAB_AREA_RIGHT_M)
+    parser.add_argument('--leg-right', type=float, default=W.LAB_TABLE_LEG_RIGHT_M,
+                        help='right leg inner face, m right of the film corner')
+    parser.add_argument('--max-under', type=float, default=.11)
+    parser.add_argument('--max-sideways', type=float, default=.50, help='how far the base may slide sideways, m')
+    parser.add_argument('--yaw-correct', type=float, default=0.)
+    parser.add_argument('--pitch', type=float, default=wipe.get('pitch_deg', W.PITCH_DOWN_DEG))
+    parser.add_argument('--lift', type=float)
+    parser.add_argument('--height-offset', type=float, default=wipe.get('height_offset_m'))
+    parser.add_argument('--press', type=float, default=wipe.get('press_m', 0.))
+    parser.add_argument('--value-drop', type=float, default=45, help='marks are this much darker (0-255) than the sheet')
+    parser.add_argument('--saturation', type=float, default=90, help='... or more saturated than this (0-255)')
+    parser.add_argument('--output', required=True)
+    args = parser.parse_args()
+
+    gap, corner_right, yaw, height, table_view = W.table_geometry(args.table_file, math.radians(args.yaw_correct))
+    drop, _ = W.touch_drop(height, table_view['sensed'], args.lift, args.height_offset, args.press)
+    corner_right += args.area_right
+    n, r = W.turn_z(yaw, (1, 0)), W.turn_z(yaw, (0, -1))
+    corner = n * (gap + W.FRONT_M) + r * corner_right
+    at = lambda u, v: [round(float(c), 4) for c in corner + r * u + n * v]
+    leg_u = None if args.leg_right is None else args.leg_right - args.area_right
+    view = dict(table_view, area=[at(0, 0), at(args.width, 0), at(args.width, args.depth), at(0, args.depth)],
+                corner=at(0, 0), right=[round(float(c), 6) for c in r], inward=[round(float(c), 6) for c in n],
+                width=args.width, depth=args.depth, leg=None if leg_u is None else at(leg_u, .02))
+    info = reach.reach_mask(reach.to_uv(view, view['table']), leg_u, args.max_under)
+    view['reach'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, poly)] for poly in reach.polygons(info)]
+
+    if args.squiggle_file:
+        full = np.asarray(json.loads(Path(args.squiggle_file).read_text()), float)
+    else:
+        import dirt_map
+        evidence = args.evidence or str(Path(args.table_file).with_name(Path(args.table_file).stem + '_evidence'))
+        found = dirt_map.marks_from_evidence(evidence, view, value_drop=args.value_drop, saturation=args.saturation)
+        full = dirt_map.squiggle(found['mask'], found['u0'], found['v0'])
+        view['dirt'] = [[[round(float(x), 4) for x in p] for p in reach.to_odom(view, c)]
+                        for c in dirt_map.contours_uv(found['mask'], found['u0'], found['v0'])]
+        print(f"tags registered to {found['registration_mm']:.1f} mm; {int(found['mask'].sum())} mark pixels "
+              f"({found['mask'].sum() * 4 / 100:.0f} cm2)")
+    if len(full) < 10:
+        raise SystemExit('No line found on the sheet: draw one with a dark or coloured marker, or lower --value-drop')
+    inside, left_out = longest_inside(full, info)
+    view['trace'] = [[round(float(x), 4) for x in p] for p in reach.to_odom(view, full[::5])]
+    if len(inside) >= 10:
+        trimmed = longest_within_span(inside, args.max_sideways - .03)
+        left_out += float(np.sum(np.linalg.norm(np.diff(inside, axis=0), axis=1)) - np.sum(np.linalg.norm(np.diff(trimmed, axis=0), axis=1)))
+        inside = trimmed
+    if len(inside) < 10:
+        raise SystemExit('The line is all outside the area the robot can reach (hatched on the monitor)')
+    print(f'line {np.sum(np.linalg.norm(np.diff(full, axis=0), axis=1)) * 100:.0f} cm long; '
+          f'{left_out * 100:.0f} cm of it is out of reach and will be left alone')
+    view['followed'] = [[round(float(x), 4) for x in q] for q in reach.to_odom(view, inside[::3])]
+    document = build_trace(inside, view, gap, corner_right, yaw, leg_u, args.shape, args.amplitude, args.period,
+                           args.speed, args.pitch, drop, args.max_under, args.max_sideways)
+    document['plan']['left_out_m'] = round(float(left_out), 3)
+    Path(args.output).write_text(yaml.safe_dump(document, sort_keys=False))
+    p = document['plan']
+    print(f"following {100 * p['line_m']:.0f} cm of line with {args.shape} strokes: {p['path_m']:.2f} m of path, "
+          f"{p['trace_s']:.0f} s at {100 * p['speed_m_s']:.1f} cm/s; base slides {100 * p['base_sideways_m']:.0f} cm sideways")
+
+
+if __name__ == '__main__':
+    main()
