@@ -108,25 +108,14 @@ def _ride_along(strokes):
     return out
 
 
-def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=wipe.PITCH_DOWN_DEG,
-          pattern='zigzag', radius_m=wipe.CIRCLE_RADIUS_M, circle_s=wipe.CIRCLE_S, tilt_deg=TALL_TILT_DEG,
-          depth_m=GRASP_DEPTH_M, table_height_m=None, grip_max_s=120.):
-    """object_top: the object's top centre (odometry frame, m). table_height_m: for the clearance check only."""
-    if right_m >= 0:
-        raise ValueError('--right must be negative: the right hand wipes toward the left hand and the object')
+def grasp_plan(top, lift_m, forward_m, tilt_deg, depth_m, table_height_m=None):
+    """(left carry home, grasp rotation, rotate and unrotate from the carry pose, pad position at the grasp) for an
+    object top centre, with the base forward_m from the start."""
     if not 20 <= tilt_deg <= 75:
         raise ValueError('--tilt must be 20 to 75 deg')
-    top = np.asarray(object_top, float)
     if tilt_deg > 50 and table_height_m is not None and top[2] - depth_m - table_height_m < HOUSING_DROP_M + .02:
         raise ValueError(f'--tilt {tilt_deg:g} puts the gripper housing about {100 * HOUSING_DROP_M:.0f} cm below the '
                          'fingertips, into the table: use 50 deg or less for a low object')
-    document = wipe.build(forward_m, right_m, creep_m, pitch_deg, pattern, radius_m, circle_s)
-    stage = {label.split(':')[0].split(' ')[0]: (a, b) for label, a, b in document['stages']}
-    held_from, (reach_from, wipe_from) = stage['Approach'][1], stage['Reach']
-    drive, rest = _split(document['hands']['right'], held_from)
-    _, rest = _split(rest, reach_from - held_from)
-    reach, strokes = _split(rest, wipe_from - reach_from)
-
     home, carry_rotation = carry_pose(lift_m)
     home = home + [forward_m, 0., 0.]
     shoulder = np.array([forward_m, home[1], 0.])
@@ -139,8 +128,25 @@ def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=w
     turn = pin.log3(grasp @ carry_rotation.T)
     rotate, unrotate = ({'axis': [round(float(v), 5) for v in turn / np.linalg.norm(turn)],
                          'angle_deg': round(sign * math.degrees(np.linalg.norm(turn)), 3)} for sign in (1, -1))
-    fingertip = top - [0., 0., depth_m]
-    pad = fingertip - grasp @ FINGERTIP_IN_PAD_M
+    pad = top - [0., 0., depth_m] - grasp @ FINGERTIP_IN_PAD_M
+    return home, grasp, rotate, unrotate, pad
+
+
+def build(object_top, lift_m, forward_m, right_m=-.40, creep_m=.025, pitch_deg=wipe.PITCH_DOWN_DEG,
+          pattern='zigzag', radius_m=wipe.CIRCLE_RADIUS_M, circle_s=wipe.CIRCLE_S, tilt_deg=TALL_TILT_DEG,
+          depth_m=GRASP_DEPTH_M, table_height_m=None, grip_max_s=120.):
+    """object_top: the object's top centre (odometry frame, m). table_height_m: for the clearance check only."""
+    if right_m >= 0:
+        raise ValueError('--right must be negative: the right hand wipes toward the left hand and the object')
+    top = np.asarray(object_top, float)
+    document = wipe.build(forward_m, right_m, creep_m, pitch_deg, pattern, radius_m, circle_s)
+    stage = {label.split(':')[0].split(' ')[0]: (a, b) for label, a, b in document['stages']}
+    held_from, (reach_from, wipe_from) = stage['Approach'][1], stage['Reach']
+    drive, rest = _split(document['hands']['right'], held_from)
+    _, rest = _split(rest, reach_from - held_from)
+    reach, strokes = _split(rest, wipe_from - reach_from)
+
+    home, grasp, rotate, unrotate, pad = grasp_plan(top, lift_m, forward_m, tilt_deg, depth_m, table_height_m)
     place = pad + [0., 0., PLACE_ABOVE_M]
 
     left = [_hold(drive[0]['duration']), dict(type='line', by=[forward_m, 0., 0.], duration=drive[1]['duration']),
