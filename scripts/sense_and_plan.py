@@ -126,6 +126,17 @@ def two_phase(run, args, lift, plan_args):
     if table is None:
         print('Sensing failed from here. The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
         return
+    # The camera's table height depends on how far away it looks (run 233535: 0.7098 m from the start, 0.7217 m from the
+    # standoff), and the hand's touch offset was calibrated on the first kind of reading: keep that height, so the pad does
+    # not end up 12 mm above the table. The close look gives the table's position and turn.
+    import yaml as _yaml
+    if table.parent == run and (run / 'sensed_table.yaml').exists():      # (a nominal table in simulation is left alone)
+        far = _yaml.safe_load((run / 'sensed_table.yaml').read_text())
+        near = _yaml.safe_load(table.read_text())
+        print(f"Table height {near['table']['surface_height_m']:.4f} m from here, {far['table']['surface_height_m']:.4f} m from the "
+              'start: using the start reading, which the touch offset was calibrated on.', flush=True)
+        near['table']['surface_height_m'] = far['table']['surface_height_m']
+        table.write_text(_yaml.safe_dump(near, sort_keys=False))
     pending = run / 'plan_2.pending.yaml'
     if not make_plan(run, table, lift, [*plan_args, '--home=' + ','.join(f'{v:.5f}' for v in home)], pending):
         print('No scrub plan from here (see above). The robot holds still; Ctrl-C to end, then scripts/back_off.sh robot 0.2.', flush=True)
