@@ -15,7 +15,7 @@ APPROACH_SPEED_M_S = .05
 TURN_S, REACH_S = 8., 2.   # shortest wrist turn while approaching; final forward reach
 SETTLE_S = 6.   # longer than half the 10 s base-reference window
 STROKE_M, STROKE_S = .2, 2.5
-PITCH_DOWN_DEG = 49.   # gripper axis below horizontal, toward the far edge
+PITCH_DOWN_DEG = 51.   # gripper axis below horizontal, toward the far edge
 CREEP_PER_STROKE_M = .012   # 2.5x the passes of the original 3 cm; smaller scrubs each spot more times
 
 

@@ -38,10 +38,11 @@ import sys, yaml
 document = yaml.safe_load(open(sys.argv[1]))
 hands = document.get('hands', {})
 lengths = [sum(s['duration'] for s in v) for v in hands.values() if isinstance(v, list)]
-print(int(max(lengths) + 25) if lengths else 600)   # 25 s covers the carry startup
+print(int(max(lengths) + (45 if document.get('park') else 25)) if lengths else 600)   # carry (and park) startup
 EOF
 )
 name=${mode}_$(basename "$trajectory" .yaml)_$stamp
+if [ -z "$sense" ] && grep -q '^no_carry: true' "$trajectory"; then name=${mode}_park_$stamp; carry=(--no-carry); else carry=(); fi
 mkdir -p runs
 wait=()
 if [ -n "$sense" ]; then
@@ -52,17 +53,24 @@ else
 # The 2D panel (planned trajectory, then progress): start it if needed, show the plan, open it on the monitor.
   printf '{"trajectory": "%s", "lift": %s, "mode": "%s"}\n' "$PWD/$trajectory" "${lift[1]:-null}" "$mode" > runs/preview.json
 fi
-if ! curl -s -m 2 localhost:8080/watched >/dev/null; then
-  pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
-  nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
-  sleep 3
-fi
-echo "Trajectory view: http://localhost:8080"
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 localhost:8080/watched)" != yes ]; then
-  (xdg-open http://localhost:8080 >/dev/null 2>&1 &)
+# Use this checkout's panel: other checkouts on this computer run their own on other ports.
+port=
+for candidate in 8080 8081 8082 8083 8084; do
+  if [ "$(curl -s -m 2 localhost:$candidate/runs)" = "$(cd runs && pwd -P)" ]; then port=$candidate; break; fi
+  if ! curl -s -m 2 -o /dev/null localhost:$candidate/; then
+    pin=(); command -v taskset >/dev/null && pin=(taskset -c 12-15)
+    nohup nice -n 15 ${pin[@]+"${pin[@]}"} .venv/bin/python scripts/run_panel.py --runs runs --port $candidate ${PANEL_ARGS:---no-cameras} > runs/panel.log 2>&1 < /dev/null &
+    sleep 3; port=$candidate; break
+  fi
+done
+url=http://localhost:${port:-8080}
+export PANEL_URL=$url
+echo "Trajectory view: $url"
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(curl -s -m 2 $url/watched)" != yes ]; then
+  (xdg-open $url >/dev/null 2>&1 &)
 fi
 common=(--no-camera --trajectory "$trajectory" --duration-s "$duration" ${lift[@]+"${lift[@]}"} ${wait[@]+"${wait[@]}"}
-        --set deployment_config="$deployment" --set timing.control_period_s=0.01)
+        ${carry[@]+"${carry[@]}"} --set deployment_config="$deployment" --set timing.control_period_s=0.01)
 if [ "$mode" = robot ]; then
   .venv/bin/python -m hexfellow_deploy.cli --no-camera --preflight --set deployment_config="$deployment" \
     --set timing.control_period_s=0.01 --output "runs/preflight_$stamp" | tee "runs/preflight_$stamp.log"
@@ -76,6 +84,11 @@ if [ "$mode" = robot ]; then
   common+=(--execute --confirm-onsite-ready)
 fi
 echo "Run folder: runs/$name   log: runs/$name.log"
+if [ "$mode" = robot ]; then
+  # Head camera video into runs/$name/head.mp4: starts once the camera is free, at low priority, stops with the run.
+  .venv/bin/python scripts/record_head.py > "runs/record_$stamp.log" 2>&1 < /dev/null &
+  recorder=$!
+fi
 if [ -n "$sense" ]; then
   # The helper reads the terminal; the run stays in the foreground so Ctrl-C reaches it.
   .venv/bin/python scripts/sense_and_plan.py "runs/$name" "$mode" ${CAMERA_LIFT:+--camera-lift $CAMERA_LIFT} -- ${PLAN_ARGS:-} &
@@ -85,5 +98,9 @@ if [ -n "$sense" ]; then
   grep -E '"fault"|"status"' "runs/$name.log" | tail -n 1 | cut -c1-300
 else
   .venv/bin/python -m hexfellow_deploy.cli "${common[@]}" --output "runs/$name" 2>&1 | tee "runs/$name.log"
+fi
+if [ -n "${recorder:-}" ]; then
+  sleep 2; kill "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true
+  tail -n 1 "runs/record_$stamp.log"
 fi
 .venv/bin/python scripts/summarize_run.py "runs/$name" | tee -a "runs/$name.log"

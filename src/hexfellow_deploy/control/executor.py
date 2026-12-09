@@ -73,12 +73,14 @@ class PoseExecutor:
     def start_carry(self, preset, measured):
         from .startup_pose import CarryStartup
         self.hold(measured)
+        base_pose = (0., 0., 0.)
         if self.whole_body:
             # The arms reach the carry pose alone; keep the whole-body IK from driving the base to help
             # (on the robot it lurched to 0.35 m/s and tripped the overspeed check).
             self.ik.set_base_reference(self.ik.base_estimate_pose(), position_cost=5000., yaw_cost=2500.)
             self.ik.set_base_damping(1000., 500.)
-        self.startup = CarryStartup(self.ik, preset, measured)
+            base_pose = self.ik.base_estimate_pose()
+        self.startup = CarryStartup(self.ik, preset, measured, base_pose)
 
     def refuse_in_whole_body(self, what):
         if self.whole_body:
@@ -225,6 +227,9 @@ class PoseExecutor:
 
     def _tick(self, measured):
         validate_sensor_packet(measured)
+        if self.trajectory is not None and self.trajectory.finished and self.trajectory.document.get('park'):
+            from .startup_pose import park_preset
+            self.start_carry(park_preset(), measured)   # lowers the arms to the sides; ends the trajectory
         trajectory_time = None
         if self.trajectory is not None and self.startup is not None and self.startup.complete:
             self.startup = None   # the carry pose is reached; the trajectory starts from it

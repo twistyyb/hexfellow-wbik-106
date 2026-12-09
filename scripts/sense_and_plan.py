@@ -5,6 +5,7 @@ Started by scripts/robot_run.sh; extra arguments after -- go to scripts/make_wip
 """
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -54,7 +55,7 @@ def main():
     preview.write_text(json.dumps(dict(trajectory=str(pending), lift=lift, mode=args.mode)))
     if args.mode == 'robot':
         with open('/dev/tty') as tty:
-            print('Check the table, tags and path on http://localhost:8080. E-stop person ready.\n'
+            print(f"Check the table, tags and path on {os.environ.get('PANEL_URL', 'http://localhost:8080')}. E-stop person ready.\n"
                   'Type GO to move the arms and base: ', end='', flush=True)
             if tty.readline().strip() != 'GO':
                 return abort('Operator did not confirm.')
