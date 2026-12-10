@@ -37,8 +37,8 @@ STALE_S = 1.0       # no new control rows this long: the run has stopped
 class RunLog:
     """Newest trajectory time and end state of a run, from its control.jsonl and control_final.json."""
 
-    def __init__(self, folder):
-        self.folder, self.offset = Path(folder), 0
+    def __init__(self, folder, name=None):
+        self.folder, self.offset, self.name = Path(folder), 0, name     # name: only that plan's rows (plan_2 restarts time)
         self.time_s, self.finished, self.fault, self.row_at = None, False, None, None
 
     def poll(self):
@@ -64,6 +64,8 @@ class RunLog:
             try:
                 progress = json.loads(line).get('diagnostic', {}).get('trajectory') or {}
             except ValueError:
+                continue
+            if self.name and progress.get('name') not in (None, self.name):
                 continue
             if progress.get('time_s') is not None:
                 self.time_s = progress['time_s']
@@ -161,11 +163,14 @@ def main():
         trajectory = Path(invocation["workspace"]) / invocation["trajectory"]
         if not trajectory.exists():
             print(f"{f.name}: waiting for {trajectory.name} (a sensed run plans after the lift)", flush=True)
-        while not trajectory.exists():
+        while not trajectory.exists() or (folder / "multi_phase").exists() and trajectory.name == "plan.yaml":
+            if trajectory.exists():     # scripts/trace_line.sh: the first plan only drives up, the pick is in plan_2
+                trajectory = trajectory.with_name("plan_2.yaml")
+                print(f"{f.name}: two plans; waiting for {trajectory.name}", flush=True)
             if (folder / "abort").exists() or (folder / "control_final.json").exists():
                 raise SystemExit(f"{f.name}: the run ended before its plan; gripper still open")
             time.sleep(0.2)
-        document = yaml.safe_load(trajectory.read_text())
+        document = yaml.load(trajectory.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # a trace plan is ~0.6 MB: the pure-Python parser faulted the driver (slow_cycle)
         events = gripper_events(document)
         hold_s = (document.get("pick") or {}).get("contact_s")
         log("run", folder=folder.name, trajectory=document.get("name"), events=events, contact_s=hold_s)
@@ -173,7 +178,7 @@ def main():
             log("refused", why=f"no pick tags, or the hold {hold_s} s is over --grip-max-s {a.grip_max_s:g} - "
                 f"{GRIP_SPARE_S:g}: the gripper stays open")
             events = []
-        run = RunLog(folder)
+        run = RunLog(folder, document.get("name"))
         closer, closed_at, felt, lost_at, index, last_print = None, None, False, None, 0, 0.0
         while g.state != driver.FAULT:
             run.poll()
