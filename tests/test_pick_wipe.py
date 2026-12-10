@@ -106,10 +106,23 @@ def test_pick_place_refuses_a_start_too_close_or_turned_and_stops_short_of_the_e
         place.approach(_table(1.257, yaw=0.2), [1.105, 0.2, TABLE + 0.09], LIFT)
     turned, _ = place.approach(_table(1.257, yaw=-0.06), [1.105, 0.2, TABLE + 0.09], LIFT)
     assert turned == pytest.approx(place.approach(_table(1.257), [1.105, 0.2, TABLE + 0.09], LIFT)[0])
-    with pytest.raises(ValueError, match="too far in"):
-        place.approach(_table(0.903), [0.969, 0.2, TABLE + 0.09], LIFT)
     forward, _ = place.approach(_table(1.0), [0.95, 0.2, TABLE + 0.09], LIFT)
     assert 1.0 - 0.285 - place.FRONT_M - forward == pytest.approx(place.END_GAP_M)
+
+
+def test_pick_place_goes_under_the_table_only_when_needed_and_clear_of_the_legs():
+    place = _pick_place()
+    forward, _ = place.approach(_table(0.903), [0.95, 0.2, TABLE + 0.09], LIFT)
+    assert forward == pytest.approx(0.95 - place.REACH_AHEAD_M)
+    assert 0 < forward - (0.903 - 0.285 - place.FRONT_M) <= place.MAX_UNDER_M
+    with pytest.raises(ValueError, match="too far in"):
+        place.approach(_table(0.903), [1.09, 0.2, TABLE + 0.09], LIFT)
+    with pytest.raises(ValueError, match="right leg"):
+        place.approach(_table(0.903), [0.95, -0.05, TABLE + 0.09], LIFT)
+    with pytest.raises(ValueError, match="near-left corner"):
+        place.approach(_table(0.903), [0.95, 0.35, TABLE + 0.09], LIFT)
+    with pytest.raises(ValueError, match="sideways"):
+        place.approach(_table(0.903), [0.95, 0.2, TABLE + 0.09], LIFT, slide_left_m=0.45)
 
 
 def test_pick_wipe_with_a_side_step_drives_back_to_the_start_on_an_explicit_base_path():

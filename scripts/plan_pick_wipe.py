@@ -63,7 +63,7 @@ def main():
             return 1
         top = yaml.safe_load(detected.read_text())['grasp_point_odometry_m']
     table = yaml.safe_load(a.table_file.read_text())
-    forward, lateral = place.approach(table, top, a.lift)
+    forward, lateral = place.approach(table, top, a.lift, slide_left_m=-a.right)
     eraser = yaml.safe_load(area.ERASER.read_text())
     drop, _ = area.touch_drop(table['table']['surface_height_m'], True, a.lift, eraser['wipe']['height_offset_m'],
                               eraser['wipe'].get('press_m', 0.))

@@ -1,9 +1,9 @@
 """Pick an object with the left UMI gripper and put it back, the right arm held in its carry pose.
 
 A gripper test on the robot without the wipe. With --table (the sensed table description), the base drives in to
-where the left hand reaches the object comfortably, its front at least 5 cm from the table edge, after the carry
-startup has raised the arms; it drives back out to the start before the run ends, so the arms go limp clear of the
-table. Without --table the base stays parked. Then the left gripper, open, comes over the object tilted --tilt deg
+where the left hand reaches the object comfortably, its front at least 5 cm from the table edge (up to 11 cm under
+it, clear of the legs, for an object out of reach otherwise), after the carry startup has raised the arms; it drives
+back out to the start before the run ends, so the arms go limp clear of the table. Without --table the base stays parked. Then the left gripper, open, comes over the object tilted --tilt deg
 away from the robot, slides along its own axis onto it, closes, lifts --lift-by, holds --hold-s, lowers it to 5 mm
 above where it stood, opens, backs off straight up and returns to its carry pose. Gripper tags as
 scripts/make_pick_wipe.py, for scripts/umi_pick.py. Start the robot square to the table, its front at least 0.30 m
@@ -23,22 +23,27 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_pick_wipe as pw  # noqa: E402
 import make_wipe_side as wipe  # noqa: E402
-from make_wipe_area import CHASSIS_HALF_WIDTH_M, FRONT_M  # noqa: E402
+from make_wipe_area import CHASSIS_HALF_WIDTH_M, FRONT_M, LAB_TABLE_LEG_RIGHT_M, LEG_CLEARANCE_M  # noqa: E402
 
 SETTLE_S = 6.
 START_GAP_M, END_GAP_M = .30, .05       # base front to the table edge: at the carry startup, after driving in
 REACH_AHEAD_M, REACH_BESIDE_M = .55, -.03   # object from the left shoulder after driving in (the robot pick, 2026-12-08)
 MAX_REACH_AHEAD_M = .62   # past this the corrected target is out of reach: 0.71 m tracked 66 mm short in sim
 MAX_YAW_DEG = 10.
+MAX_UNDER_M = .11   # chassis front under the table edge, only for an object out of reach otherwise: the lift column
+#   stays 3 cm off the edge (docs/TABLE_APPROACH_PLAN.md, scripts/make_wipe_area.py)
 DEPTH_M = .02    # fingertip centre below the top: at 1 cm the tube slipped out of the grip (2026-12-08)
 HAND_CORRECTION_M = (.06, .076)   # forward, up: the left hand landed 6 cm short and 7.6 cm low of the model at the
 #   75 deg hover, lift 0.365 (ruler, 2026-12-08 23:47; robot_sensed_area_20261208_234556)
 TILT_DEG = 75.   # nearly level: tracks 1.5 mm in sim (50 deg: 17 mm sag), housing 4.8 cm over the table at 2 cm depth
 
 
-def approach(table, top, lift_m):
-    """(forward, left) base drive in m, from a table description in the odometry frame and the object's top centre."""
-    pose, depth = table['table']['pose_odometry_xyyaw'], table['table']['size_m'][0]
+def approach(table, top, lift_m, slide_left_m=0.):
+    """(forward, left) base drive in m, from a table description in the odometry frame and the object's top centre.
+    The base front stops END_GAP_M short of the table edge, or goes up to MAX_UNDER_M under it when the object is out of
+    reach otherwise; then the chassis, also after sliding slide_left_m further left, stays clear of the right leg
+    (LAB_TABLE_LEG_RIGHT_M from the described table's near-left corner) and right of that corner (left leg not measured)."""
+    pose, (depth, width) = table['table']['pose_odometry_xyyaw'], table['table']['size_m']
     if abs(math.degrees(pose[2])) > MAX_YAW_DEG:
         raise ValueError(f'the table is turned {math.degrees(pose[2]):+.1f} deg: square the robot to it (within '
                          f'{MAX_YAW_DEG:g} deg)')
@@ -47,12 +52,33 @@ def approach(table, top, lift_m):
     gap = edge_ahead - FRONT_M - CHASSIS_HALF_WIDTH_M * abs(s / c)  # from the nearer front corner
     if gap < START_GAP_M:
         raise ValueError(f'the base front is {gap:.2f} m from the table edge: start it at least {START_GAP_M} m back')
-    shoulder_y = pw.carry_pose(lift_m)[0][1]
+    left = float(top[1] - pw.carry_pose(lift_m)[0][1] - REACH_BESIDE_M)
     forward = min(max(top[0] - REACH_AHEAD_M, 0.), gap - END_GAP_M)
+    if top[0] - forward <= MAX_REACH_AHEAD_M:
+        return float(forward), left
+    forward = min(top[0] - REACH_AHEAD_M, gap + MAX_UNDER_M)
     if top[0] - forward > MAX_REACH_AHEAD_M:
         raise ValueError(f'the object is {top[0] - forward - MAX_REACH_AHEAD_M + .005:.2f} m too far in for the left hand '
-                         f'with the base {END_GAP_M} m from the table: move it closer to the near edge')
-    return float(forward), float(top[1] - shoulder_y - REACH_BESIDE_M)
+                         f'with the chassis {MAX_UNDER_M} m under the table: move it closer to the near edge')
+    across = lambda x, y: -x * s + y * c                             # toward the table's left
+    under_from = across(forward, left) * gap / forward              # where the front passes the edge on the way in
+    half = CHASSIS_HALF_WIDTH_M * c + FRONT_M * abs(s)
+    rightmost = min(under_from, across(forward, left)) - half
+    leftmost = max(under_from, across(forward, left)) + slide_left_m * c + half
+    corner = across(*pose[:2]) + width / 2
+    leg = corner - LAB_TABLE_LEG_RIGHT_M + LEG_CLEARANCE_M
+    if leftmost - rightmost > corner - leg:
+        raise ValueError(f'the object needs the chassis {forward - gap:.2f} m under the table, where it would sweep '
+                         f"{leftmost - rightmost:.2f} m sideways: more than the {corner - leg:.2f} m between the right "
+                         "leg and the table's near-left corner (the left leg isn't measured)")
+    if rightmost < leg:
+        raise ValueError(f'the object needs the chassis {forward - gap:.2f} m under the table, where it would come '
+                         f'within {LEG_CLEARANCE_M} m of the right leg: move it {leg - rightmost + .005:.2f} m left')
+    if leftmost > corner:
+        raise ValueError(f'the object needs the chassis {forward - gap:.2f} m under the table, where it would pass the '
+                         f"table's near-left corner (the left leg isn't measured): move it {leftmost - corner + .005:.2f} m "
+                         'right')
+    return float(forward), left
 
 
 def build(object_top, lift_m, drive_xy=(0., 0.), tilt_deg=TILT_DEG, depth_m=DEPTH_M, correction_m=HAND_CORRECTION_M,
