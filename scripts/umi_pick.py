@@ -29,7 +29,7 @@ from hexfellow_deploy.umi_gripper import config, driver, facts, loadcells, port,
 from hexfellow_deploy.umi_gripper.force_close import ForceClose  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-SIM_CAP_JAW_DEG = 12.0
+SIM_CAP_JAW_DEG = 13.3     # the grey tube (12.6-14 deg on the robot)
 DROP_S = 0.3        # contact lost this long while closed is a drop
 STALE_S = 1.0       # no new control rows this long: the run has stopped
 
@@ -191,7 +191,7 @@ def main():
                     closer = ForceClose(g, a.approach_deg, a.close_to_deg, a.hold_n, a.creep_dps)
                     closed_at, felt, lost_at = now, False, None
                     if board is not None:
-                        board.switches["object"] = {"jaw": SIM_CAP_JAW_DEG, "n_per_deg": 1.5, "extra_n": 0.3}
+                        board.switches["object"] = {"jaw": SIM_CAP_JAW_DEG, "n_per_deg": 6.0, "extra_n": 0.3}
                 else:
                     closer, closed_at = None, None
                     if board is not None:
