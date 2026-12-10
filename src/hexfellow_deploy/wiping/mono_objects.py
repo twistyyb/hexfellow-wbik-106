@@ -115,8 +115,8 @@ def detect_boxes(image_rgb, k, R_cam_table, t_cam_table, table_size_m, object_he
     ignore_px: bool image of pixels to leave out, e.g. the robot (``robot_mask``).
     Returns dicts: centre_table (x, y, z of the box centre), yaw_table (rad, along
     the longer side, in [-pi/2, pi/2)), size_m (length, width, height), area_m2,
-    fill (fraction of the predicted silhouette that is foreground) and
-    silhouette_px (image polygon)."""
+    fill (fraction of the predicted silhouette that is foreground),
+    silhouette_px (image polygon) and cells_table ((N, 2) occupied cell centres)."""
     import cv2
     p = params or MonoParameters()
     k = np.asarray(k, dtype=float)
@@ -183,8 +183,49 @@ def detect_boxes(image_rgb, k, R_cam_table, t_cam_table, table_size_m, object_he
             continue
         boxes.append(dict(centre_table=[float(u), float(v), (bottom_m + object_height_m) / 2], yaw_table=yaw,
                           size_m=[float(a), float(b), object_height_m - bottom_m], area_m2=float(area), fill=fill,
-                          silhouette_px=silhouette.tolist()))
+                          silhouette_px=silhouette.tolist(), cells_table=points))
     return boxes
+
+
+def upright_cylinder_centre(image_rgb, cells_table, diameter_m, band_m, k, R_cam_table, t_cam_table):
+    """Table-frame (x, y) centre of an upright cylinder from its ``detect_boxes`` cells, using its known diameter.
+
+    Along the view, one radius beyond the cells' edge nearest the camera (the contact line, which neither the top
+    face nor a missed side moves), taken from the band's bottom plane down to the table. Across it, the middle of
+    the cells; when they are more than 1 cm narrower than the diameter (one side outside the colour range), one
+    radius in from the edge beyond which the image looks like the table around the object rather than the rest of
+    the object."""
+    import cv2
+    r = diameter_m / 2
+    camera = -np.asarray(R_cam_table).T @ np.asarray(t_cam_table)
+    middle = cells_table.mean(axis=0)
+    away = (middle - camera[:2]) / np.linalg.norm(middle - camera[:2])
+    side = np.array([-away[1], away[0]])
+    from_camera = (cells_table @ away).min() - camera[:2] @ away
+    near = camera[:2] @ away + from_camera * camera[2] / (camera[2] - band_m[0])
+    low, high = (cells_table @ side).min(), (cells_table @ side).max()
+    across = (low + high) / 2
+    missing = diameter_m - (high - low)
+    if missing > .01:
+        lab = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+
+        def colours(points):
+            pixels, depth = project(points, k, R_cam_table, t_cam_table)
+            u, v = np.round(pixels).astype(int).T
+            inside = (depth > .05) & (u >= 0) & (v >= 0) & (u < lab.shape[1]) & (v < lab.shape[0])
+            return lab[v[inside], u[inside]]
+
+        angles = np.linspace(0., 2 * math.pi, 72, endpoint=False)
+        ring = np.concatenate([middle + radius * np.c_[np.cos(angles), np.sin(angles)] for radius in (2 * r, 3 * r)])
+        table = np.median(colours(np.c_[ring, np.zeros(len(ring))]), axis=0)
+
+        def unlike_table(edge, sign):
+            a, o, h = np.meshgrid(np.linspace(near, near + diameter_m, 7), edge + sign * np.linspace(.003, missing, 5),
+                                  np.linspace(*band_m, 4), indexing='ij')
+            points = np.c_[a.reshape(-1, 1) * away + o.reshape(-1, 1) * side, h.ravel()]
+            return np.linalg.norm(colours(points) - table, axis=1).mean()
+        across = low + r if unlike_table(high, 1) > unlike_table(low, -1) else high - r
+    return (near + r) * away + across * side
 
 
 def table_in_camera(R_base_cam, t_base_cam, table_base):

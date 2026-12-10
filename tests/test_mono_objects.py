@@ -66,3 +66,24 @@ def test_green_band_of_a_bottle_gives_its_centre_and_not_its_cap():
     boxes = mono_objects.detect_boxes(image, K, R, t, TABLE_SIZE, .15, params=params, bottom_m=.03)
     assert len(boxes) == 1
     assert np.linalg.norm(np.asarray(boxes[0]['centre_table'][:2]) - (.05, .2)) < .006
+
+
+def test_upright_cylinder_centre_from_its_near_edge_and_the_side_seen_against_the_table():
+    R, t = camera()
+    image = scene(R, t)
+    table, _ = mono_objects.project(mono_objects._rectangle(*np.asarray(TABLE_SIZE) / 2), K, R, t)
+    cv2.fillPoly(image, [np.round(table).astype(np.int32)], (235, 235, 230))
+    centre, radius, height = np.array([-.08, .2]), .03, .09
+    camera_xy = (-R.T @ t)[:2]
+    away = (centre - camera_xy) / np.linalg.norm(centre - camera_xy)
+    angles = np.linspace(0., 2 * math.pi, 72, endpoint=False)
+    ring = radius * np.c_[np.cos(angles), np.sin(angles)]
+    for part, colour in ((ring, (200, 200, 200)), (ring[ring @ [-away[1], away[0]] <= .005], (90, 90, 95))):
+        points = np.concatenate([np.c_[centre + part, np.full(len(part), h)] for h in np.linspace(0., height, 10)])
+        hull = cv2.convexHull(mono_objects.project(points, K, R, t)[0].astype(np.float32))
+        cv2.fillPoly(image, [np.round(hull).astype(np.int32)], colour)
+    params = mono_objects.MonoParameters(foreground_hsv=((0, 0, 0), (180, 70, 185)), min_fill=.6, plane_step_m=.02)
+    box, = mono_objects.detect_boxes(image, K, R, t, TABLE_SIZE, .06, params=params, bottom_m=.005)
+    found = mono_objects.upright_cylinder_centre(image, box['cells_table'], 2 * radius, (.005, .06), K, R, t)
+    assert np.linalg.norm(np.asarray(box['centre_table'][:2]) - centre) > .01
+    assert np.linalg.norm(found - centre) < .005

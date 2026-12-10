@@ -9,7 +9,10 @@ Each undistorted frame goes through `wiping.mono_objects.detect_boxes` with the 
 otherwise): a table cell is the object's if its points at the bottom and top of the object's band both image onto
 that colour. For the tube, stood upside down (closed end up: its open inside is darker and bluer), the band is the lower two thirds of its wall (the lit top face is brighter); for an upright
 bottle the band is the green body above the clear base and below the clear shoulder, and its centre is the cap's;
-for the cap alone it is the whole cap. The largest detection of each frame is kept (for
+for the cap alone it is the whole cap. The tube's centre comes from its diameter
+(`mono_objects.upright_cylinder_centre`): one radius beyond the contact line nearest the camera, and across the view the
+middle of what was found, or, when that is narrower than the tube (only one side in the HSV range), one radius in from
+the side that borders the board. The largest detection of each frame is kept (for
 the bottle, the cap seen past the body can add a smaller one farther away), and the median over frames is written to --out as the cap's top centre (the grasp point) with a confidence:
 the fraction of frames with a detection times the median fill. --out's .jpg shows the last frame annotated, and its _mask.jpg the pixels in the HSV range in magenta, to check the
 thresholds on the real camera.
@@ -28,12 +31,13 @@ from calibrate_zed import BOARD_FILE, ZedLeft
 from zed_floor_calibration import RobotModel
 from zed_tags import load_intrinsics
 from hexfellow_deploy.wiping.mono_objects import (GREEN_HSV, MonoParameters, _rectangle, detect_boxes, project,
-                                                  table_in_camera)
+                                                  table_in_camera, upright_cylinder_centre)
 from hexfellow_deploy.wiping.object_detection import table_to_base
 
 GREY_HSV = ((0, 0, 45), (180, 40, 140))   # IMG_6016: tube S 6-23, V 83-104; wood table S >= 57; paper V >= 150
 OBJECTS = {
-    "tube": dict(band_m=(0.005, 0.06), cap_top_m=0.09, diameter_m=0.06, min_area_m2=12e-4, hsv=GREY_HSV),
+    "tube": dict(band_m=(0.005, 0.06), cap_top_m=0.09, diameter_m=0.06, min_area_m2=12e-4, hsv=GREY_HSV,
+                 upright_cylinder=True),
     "bottle": dict(band_m=(0.03, 0.15), cap_top_m=0.215, diameter_m=0.065, min_area_m2=15e-4),
     "cap": dict(band_m=(0.0, 0.018), cap_top_m=0.018, diameter_m=0.03, min_area_m2=3e-4),
 }
@@ -67,7 +71,10 @@ def locate(image_rgb, k, base_camera, table_base, markers, kind, band_m=None, ig
     found = detect_boxes(image_rgb, k, R, t, table_base["size_m"], top, [m["center_table_m"] for m in markers["corners"]],
                          markers["size_m"], ignore_px=ignore_px, params=params, bottom_m=bottom)
     for f in found:
-        f["grasp_base"] = table_to_base((*f["centre_table"][:2], spec["cap_top_m"]), table_base).tolist()
+        centre = f["centre_table"][:2]
+        if spec.get("upright_cylinder"):
+            centre = upright_cylinder_centre(image_rgb, f["cells_table"], spec["diameter_m"], (bottom, top), k, R, t)
+        f["grasp_base"] = table_to_base((*centre, spec["cap_top_m"]), table_base).tolist()
     return sorted(found, key=lambda f: -f["area_m2"])
 
 
@@ -152,16 +159,10 @@ def main():
     spread = np.median([np.linalg.norm(np.asarray(b["grasp_base"][:2]) - grasp[:2]) for b in best])
     fill = float(np.median([b["fill"] for b in best]))
     size_m = np.median([b["size_m"][:2] for b in best], axis=0)
-    # The silhouette stretches away from the camera along the table; a round object's centre is one radius from its
-    # near side, so take back half the excess length (ruler check 2026-12-08: 9.8 cm long footprint, centre 2.6 cm far).
-    stretch = max(0., float(size_m[0]) - spec["diameter_m"]) / 2
-    yaw = table["pose_xyyaw"][2]
-    grasp[:2] -= stretch * np.array([np.cos(yaw), np.sin(yaw)])
     result = dict(
         object=a.object, grasp_point_odometry_m=[round(float(v), 4) for v in grasp],
         confidence=round(len(best) / frames * fill, 3), frames_seen=len(best), frames=frames, fill=round(fill, 3),
         spread_mm=round(float(spread) * 1000, 1), footprint_m=[round(float(v), 4) for v in size_m],
-        stretch_correction_m=round(stretch, 4),
         expected_diameter_m=spec["diameter_m"], band_m=list(a.band_m or spec["band_m"]),
         object_top_m=spec["cap_top_m"],
         surface_height_m=table["surface_height_m"],
