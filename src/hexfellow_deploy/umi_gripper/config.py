@@ -35,6 +35,7 @@ class DriverConfig:
     grip_hold_load_pct: float = 50.0     # servo load allowed while in contact; refuse above 60 (003L reached 42 % at
                                          # 11 N landing on an object, 2026-11-29)
     grip_max_s: float = 60.0             # longest contact; refuse above 120
+    grip_squeeze: bool = True            # add the policy's squeeze table (grip.squeeze_offset); off for force_close.py
 
     def validate(self) -> "DriverConfig":
         bad = []

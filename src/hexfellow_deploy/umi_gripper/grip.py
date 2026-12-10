@@ -105,7 +105,7 @@ class Grip:
         step = dt / RAMP_S
         self.share = min(1.0, self.share + step) if self.contact else max(0.0, self.share - step)
         self._limit(f, jaw_meas, goal_op, dt)
-        goal = target_op - squeeze_offset(target_op) * self.share
+        goal = target_op - (squeeze_offset(target_op) if self.cfg.grip_squeeze else 0.0) * self.share
         if math.isfinite(self.depth_cap) and jaw_meas is not None:
             goal = max(goal, jaw_meas - self.depth_cap)
         self.offset = target_op - goal

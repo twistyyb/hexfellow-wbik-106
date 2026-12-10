@@ -5,7 +5,8 @@
 
 Runs beside the arm runtime as its own process; nothing here moves the arm. Grip mode faults after
 --grip-max-s of contact (60 s, at most 120), so --regrip-every-s opens to 3 deg past where the jaws met, for
---regrip-open-s, and closes again. Every fault releases both servos: the eraser drops. On exit torque goes off
+--regrip-open-s, and closes again. Each close is force feedback (force_close.py): fast to --approach-deg,
+then creeping in until the pads feel the eraser, then holding --hold-n. Every fault releases both servos: the eraser drops. On exit torque goes off
 and the fingers go limp, so hold the eraser before stopping. The driver has no watchdog: if this process dies
 with torque on, the servos keep squeezing until the E-stop cuts their 12 V.
 Output: runs/umi_gripper/hold_<time>/ (the driver's event and raw logs).
@@ -16,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from hexfellow_deploy.umi_gripper import config, driver, facts, loadcells, port, sim_board
+from hexfellow_deploy.umi_gripper.force_close import ForceClose
 
 ROOT = Path(__file__).resolve().parents[1]
 SIM_ERASER_JAW_DEG = 15.0
@@ -25,8 +27,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gripper", default="003R", help="003L or 003R")
     ap.add_argument("--sim", action="store_true", help="the driver's software board instead of the real gripper")
-    ap.add_argument("--close-to-deg", type=float, default=5.0, help="commanded opening; grip mode stops at the eraser")
-    ap.add_argument("--force-max-n", type=float, default=4.0)
+    ap.add_argument("--approach-deg", type=float, default=20.0, help="close at speed to here, then creep (a few deg over the object)")
+    ap.add_argument("--close-to-deg", type=float, default=5.0, help="the creep stops here: no contact by then is a miss")
+    ap.add_argument("--creep-dps", type=float, default=5.0)
+    ap.add_argument("--hold-n", type=float, default=3.0, help="tip force the close holds")
+    ap.add_argument("--force-max-n", type=float, default=4.0, help="grip mode's force cap, the backstop over --hold-n")
     ap.add_argument("--grip-max-s", type=float, default=60.0)
     ap.add_argument("--speed-cap-pct", type=float, default=9.0, help="finger speed cap (9 = 30 deg/s, the driver default); lower closes more gently on a rigid object")
     ap.add_argument("--regrip-every-s", type=float, default=0.0, help="0: never")
@@ -39,7 +44,7 @@ def main():
     run_dir = ROOT / "runs" / "umi_gripper" / f"hold_{datetime.now():%Y%m%d_%H%M%S}"
     cfg = config.DriverConfig.load(None, state_dir=str(state), grip=True, grip_force_max_n=a.force_max_n,
                                    grip_max_s=a.grip_max_s, contact_check_at_startup=not a.sim,
-                                   speed_cap_pct=a.speed_cap_pct)
+                                   speed_cap_pct=a.speed_cap_pct, grip_squeeze=False)
     board = None
     if a.sim:
         board = sim_board.SimBoard(sim_board.SimWorld(), f, start_opening=15.0)
@@ -79,7 +84,7 @@ def main():
         if board is not None:
             board.switches["object"] = {"jaw": SIM_ERASER_JAW_DEG, "n_per_deg": 1.5, "extra_n": 0.3}
         start = last_regrip = last_print = time.monotonic()
-        contact_jaw = None
+        contact_jaw, closer = None, ForceClose(g, a.approach_deg, a.close_to_deg, a.hold_n, a.creep_dps)
         while time.monotonic() - start < a.hold_s and g.state != driver.FAULT:
             now = time.monotonic()
             if g.grip.contact and contact_jaw is None:
@@ -88,8 +93,13 @@ def main():
             if a.regrip_every_s and contact_jaw is not None and now - last_regrip > a.regrip_every_s:
                 print(f"{f.name}: re-grip", flush=True)
                 stream(contact_jaw + 3.0, a.regrip_open_s)
+                closer = ForceClose(g, contact_jaw + 1.5, a.close_to_deg, a.hold_n, a.creep_dps)
                 last_regrip = time.monotonic()
-            stream(a.close_to_deg, 0.2)
+            if closer.missed:
+                print(f"{f.name}: missed, nothing felt down to {a.close_to_deg:g} deg", flush=True)
+                break
+            g.set_target(closer.step(now), 0.0)
+            time.sleep(cfg.loop_period_s)
             if now - last_print > 5.0:
                 s = g.grip.status()
                 print(f"[{now - start:6.1f} s] {g.state} contact={s['contact']} force={s['force_n']} N "

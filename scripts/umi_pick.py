@@ -6,9 +6,10 @@
 Start it before scripts/robot_run.sh. It turns torque on, zeroes the load cells and opens the fingers, then waits for
 the next run folder under --runs, reads the gripper tags from that run's copy of the trajectory and follows
 diagnostic.trajectory.time_s in its control.jsonl, as scripts/run_panel.py does. Targets are streamed every driver
-loop period (the driver faults after 0.1 s without one). Grip mode limits the squeeze to --force-max-n and faults
+loop period (the driver faults after 0.1 s without one). A close is force feedback (force_close.py): fast to
+--approach-deg, then creeping in until the pads feel the object, then holding --hold-n. Grip mode limits the squeeze to --force-max-n and faults
 after --grip-max-s of contact, which must cover the trajectory's hold (pick.contact_s) with 15 s to spare.
-It logs whether the pads felt the object after each close (else 'missed') and whether contact ended before the
+It logs whether the pads felt the object after each close (else 'missed' at --close-to-deg) and whether contact ended before the
 open ('dropped'). When the run ends, faults or its log stops, the gripper keeps its last target and asks before
 opening. Every gripper fault releases: the object drops. Nothing here moves the arm.
 Output: runs/umi_gripper/pick_<time>/ (events.jsonl and the driver's logs).
@@ -25,10 +26,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_pick_wipe import GRIP_SPARE_S, gripper_events  # noqa: E402
 from hexfellow_deploy.umi_gripper import config, driver, facts, loadcells, port, sim_board  # noqa: E402
+from hexfellow_deploy.umi_gripper.force_close import ForceClose  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SIM_CAP_JAW_DEG = 12.0
-FEEL_S = 1.5        # after a close, the pads must feel the object within this
 DROP_S = 0.3        # contact lost this long while closed is a drop
 STALE_S = 1.0       # no new control rows this long: the run has stopped
 
@@ -86,8 +87,11 @@ def main():
     ap.add_argument("--sim", action="store_true", help="the driver's software board instead of the real gripper")
     ap.add_argument("--runs", default=str(ROOT / "runs"), help="where scripts/robot_run.sh writes run folders")
     ap.add_argument("--open-deg", type=float, default=30.0)
-    ap.add_argument("--close-to-deg", type=float, default=5.0, help="commanded opening; grip mode stops at the object")
-    ap.add_argument("--force-max-n", type=float, default=3.0, help="squeeze limit; 3 N holds an empty bottle by its cap")
+    ap.add_argument("--approach-deg", type=float, default=20.0, help="close at speed to here, then creep (a few deg over the object)")
+    ap.add_argument("--close-to-deg", type=float, default=5.0, help="the creep stops here: no contact by then is a miss")
+    ap.add_argument("--creep-dps", type=float, default=5.0)
+    ap.add_argument("--hold-n", type=float, default=2.5, help="tip force the close holds")
+    ap.add_argument("--force-max-n", type=float, default=3.0, help="grip mode's force cap, the backstop over --hold-n")
     ap.add_argument("--grip-max-s", type=float, default=120.0)
     ap.add_argument("--speed-cap-pct", type=float, default=9.0, help="finger speed cap (9 = 30 deg/s, the driver default); lower closes more gently on a rigid object")
     a = ap.parse_args()
@@ -97,7 +101,7 @@ def main():
     out = ROOT / "runs" / "umi_gripper" / f"pick_{datetime.now():%Y%m%d_%H%M%S}"
     cfg = config.DriverConfig.load(None, state_dir=str(state), grip=True, grip_force_max_n=a.force_max_n,
                                    grip_max_s=a.grip_max_s, contact_check_at_startup=not a.sim,
-                                   speed_cap_pct=a.speed_cap_pct)
+                                   speed_cap_pct=a.speed_cap_pct, grip_squeeze=False)
     board = None
     if a.sim:
         board = sim_board.SimBoard(sim_board.SimWorld(), f, start_opening=15.0)
@@ -170,24 +174,24 @@ def main():
                 f"{GRIP_SPARE_S:g}: the gripper stays open")
             events = []
         run = RunLog(folder)
-        opening, closed_at, felt, lost_at, index, last_print = a.open_deg, None, False, None, 0, 0.0
+        closer, closed_at, felt, lost_at, index, last_print = None, None, False, None, 0, 0.0
         while g.state != driver.FAULT:
             run.poll()
             now = time.monotonic()
             while index < len(events) and run.time_s is not None and run.time_s >= events[index][0]:
                 at, kind = events[index]
                 index += 1
-                opening = a.close_to_deg if kind == "close" else a.open_deg
                 log(kind, planned_s=at, trajectory_s=round(run.time_s, 3), late_s=round(run.time_s - at, 3))
                 if kind == "close":
+                    closer = ForceClose(g, a.approach_deg, a.close_to_deg, a.hold_n, a.creep_dps)
                     closed_at, felt, lost_at = now, False, None
                     if board is not None:
                         board.switches["object"] = {"jaw": SIM_CAP_JAW_DEG, "n_per_deg": 1.5, "extra_n": 0.3}
                 else:
-                    closed_at = None
+                    closer, closed_at = None, None
                     if board is not None:
                         board.switches["object"] = None
-            g.set_target(opening, 0.0)
+            g.set_target(closer.step(now) if closer else a.open_deg, 0.0)
             if closed_at is not None:
                 if g.grip.contact:
                     if not felt:
@@ -198,7 +202,7 @@ def main():
                     if now - lost_at > DROP_S:
                         log("dropped", trajectory_s=run.time_s)
                         felt = False
-                elif now - closed_at > FEEL_S:
+                elif closer.missed:
                     log("missed", trajectory_s=run.time_s, jaw_deg=jaw_deg())
                     closed_at = None
             if now - last_print > 5.0:
