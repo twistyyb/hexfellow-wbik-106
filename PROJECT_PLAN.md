@@ -1,6 +1,6 @@
 # Project plan: whole-body table wiping
 
-EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-05. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
+EECS C106A final project, Fall 2026, with Gradient Robotics on the Hexfellow Maver X4. Team: Bryan Huang, Eva Yao, Liam Imagawa, Varun Chakka. This file is the source of truth for scope, tasks and deadlines; update it when they change. Last updated 2026-12-10. For what the code can and can't do today, see `docs/KNOWN_ISSUES.md`.
 
 ## Goal
 The robot senses a table and wipes its surface with one hand. Only the hand's path is specified. Whole-body IK moves the base around the table so the hand can keep wiping, and the base never goes under the table.
@@ -12,7 +12,7 @@ Deliverables: a demo on the real robot (Dec 10-11; 10 min talk, 3 min Q&A) and a
 |---|---|
 | Must have | Wipe one long side of the table continuously, with the base keep-out enforced |
 | Target | Full lap of the table, corners included |
-| Stretch | Pick, hold and replace one object during wiping (kept for the demo, decided 2026-12-05) |
+| Stretch | Pick, hold and replace one object during wiping. Dropped from the demo on 2026-12-10: the left gripper's (003L) left tip load cell reads its ADC rail (4092 counts, zero 2254) with nothing touching, so grip mode can't run (see Pick code below) |
 
 Throughout, the table is sensed from ArUco markers on its corners using the head camera, and a fixed wiping path is projected onto the sensed surface.
 
@@ -208,6 +208,14 @@ The 2026-12-01 sessions ran arm-only on Zi's checkout (`docs/ROBOT_REFERENCE.md`
 - [ ] Re-anchor the table to odometry from markers during a run
 - [ ] Confirm the keep-out at slow speed next to the real table
 - [ ] Wipe one long side on the robot, slow first
+
+### Pick code to leave out of main (decided 2026-12-10)
+The pick is not in the demo. Its code stays on `liam` for now; leave these out when merging into `main`, unless the pick comes back:
+- Scripts: `plan_pick_place.py`, `plan_pick_wipe.py`, `plan_trace_pick.py`, `make_pick_place.py`, `make_pick_wipe.py`, `umi_pick.py`, `back_up.sh`, `sim_check.py`, `green_object_eval.py`, `mono_objects_eval.py`, `detect_object_zed.py`
+- Modules: `umi_gripper/force_close.py`, the `grip_squeeze` switch in `umi_gripper/config.py` and `grip.py`, `wiping/mono_objects.py`
+- Tests: `test_pick_wipe.py`, `test_trace_pick.py`, `test_mono_objects.py`
+- Bryan's `scrub_pick.py` (`trace_line.sh --pick-fraction`) imports `make_pick_place` and `make_pick_wipe`; `make_trace_plan.py` loads it only when a `--pick-*` option is given, so the line trace runs without these files. Drop its `--pick-*` options with them.
+- Keep: the UMI gripper driver and `umi_hold.py` (on `main` since 2026-12-05), Varun's `wiping/object_detection.py` and `pickup.py`.
 
 ### 5. Object pickup in sim
 Runs alongside phase 4.
