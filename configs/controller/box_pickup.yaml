@@ -1,0 +1,5 @@
+# Whole-body adapter settings for the box pickup: as whole_body_sim.yaml, with the lift free to move.
+motion_profile: x7-gp80-whole-body-sim-v3
+measured_pose_tracking: false
+arm_velocity_limit_rad_s: 1.2
+lift_velocity_limit_m_s: 0.025     # the cap the robot's own configuration uses

@@ -21,6 +21,7 @@ Throughout, the table is sensed from ArUco markers on its corners using the head
 2. **Objects that can't be picked up:** decide whether an object can be moved (for example, a desktop PC can't). If not, replan the wipe path online to cover the table around it.
 3. **Marker-free table detection:** for example, RANSAC plane fitting on head camera depth.
 4. **Vertical surface:** wipe a vertical rectangle.
+5. **Box pickup with both arms:** squeeze a tagged 20 cm box between the hands and move it between the table and a platform under it, using the lift. Works in sim both ways, not run on the robot (`docs/BOX_PICKUP.md`, branch `box-pickup`).
 
 Wiping with both hands is dropped for now.
 

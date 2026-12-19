@@ -8,6 +8,7 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 1. **The default stack is fixed-base.** Profile `x7-gp80-general-trajectory-sim-v2`, the runtime, the benchmark and `scripts/mac_interactive_ik.py` all keep the base still and the lift locked. `control/umi_ik.py:60` rejects base-enabled profiles. [code] The exception is `--whole-body` (next item). [ran]
 2. **Self-collision is off in that default profile.** [ran] Fixed-base benchmark results say nothing about self-collision. `docs/GENERAL_IK.md` says the same; the handover README implied otherwise.
 3. **Whole-body GP80 control runs in the default simulator with `--whole-body`.** `control/whole_body_ik.py` runs the same core in planar mode with profile `x7-gp80-whole-body-sim-v3` (schema 24) at 100 Hz; base pose comes only from simulated wheel odometry. Lift locked, self-collision off, not run on hardware. See `docs/WHOLE_BODY.md`. [ran]
+   The box pickup is the one exception to the locked lift: it frees the lift through `locked_joints=()` (`docs/BOX_PICKUP.md`). [ran]
    **An older whole-body path also exists.** `robotics/control/ik.py` (`MaverX4PinkController`) solves base, lift and arms in one QP, using `x7-mit-highspeed-v10-base*` profiles at 50 Hz. [ran] It reads base pose directly from the MuJoCo state, which the robot doesn't have. [code]
 4. **Only the whole-body profiles model the GP80 with a base:** `x7-gp80-whole-body-sim-v3` (default), `-v2` and `-v1`. The `x7-mit-highspeed-v10-base*` profiles use the old gripper. [ran]
 5. **Nothing logged shows the base moving on the real robot.** Every `base_velocity_body` in this repo's recorded JSON is zero. [ran] Logs of runs elsewhere may exist; ask the robot's owners.
@@ -27,6 +28,7 @@ Team reference for people and coding agents. Verified at commit `b5513f7` on 202
 | Whole-body with GP80 | works in sim (`--whole-body`): 1 m moves and a 90° turn under 10 mm peak, under 0.5 mm final, no faults; self-collision off, lift locked | [ran] `docs/WHOLE_BODY.md` |
 | Whole-body random linked drags | v1: 16-22 QP faults per 80; v2 and v3: 1-2 | [ran] `docs/WHOLE_BODY.md` Tuning |
 | Whole-body small drags | v3: linked drags up to about 10 cm leave the base parked (v1/v2 moved it on almost every drag) | [ran] |
+| Box squeezed between both hands and moved between the table and a 0.20 m platform under it, using the lift | works in sim both ways (`scripts/box_pickup.py`); a box on the floor is out of reach, and tilting in the hands goes unnoticed | [ran] `docs/BOX_PICKUP.md` |
 | Whole-body with GP80 under odometry error | 60 ms delay: 24-29 mm peak; 2% scale: about 18 mm final; 5 mm noise at 50 Hz: up to 100 mm peak, base yaw wanders; no compensation yet | [ran] |
 | Old-gripper whole-body with GP80 settings | raises on the gravity hash, then on collision frames | [ran] |
 | General hand trajectories (YAML segments, wipe lap) with feedforward, hand-path base reference and switchable options | works in sim (on main since 2026-11-11): moving circle beyond reach 7.4 mm peak; full tuned wipe lap 98.5% coverage, no faults | [ran] `docs/TRAJECTORIES.md` |
@@ -75,6 +77,7 @@ Not fully audited: most of `calibration/docs/`, `HAND_V15_SKILLS.md`, and the la
 
 ## macOS
 - **Works:** IK, single-process sim and the benchmark case above. Headless self-test passes. [ran]
+- **Moved checkout:** a `.venv` moved to another folder breaks its scripts (`mjpython`, `pytest`) and the package install. Run from the repo root with `PYTHONPATH=src .venv/bin/python .venv/bin/mjpython ...` and `PYTHONPATH=src .venv/bin/python -m pytest`, or recreate it. [ran]
 - **Tests:** expect 447 passed (432 before `tests/test_whole_body.py`), 21 failed, 3 skipped, plus 4 files that can't be collected without `hex_device`. The failures come from the missing SDK, spawn pickling and 16 KB shared-memory page rounding, not the IK. [ran] Do not spend time on these.
   On 2026-12-05 (`b0cd9b9`): 511 passed, 36 failed, 3 skipped. 22 failures are the Mac causes above. The other 14 fail on any OS: `tests/test_manual_base.py` and `tests/test_scan_pulse.py` build `PoseExecutor` with `object.__new__` and don't set `whole_body`, which `d7d0b83` added (`control/executor.py:38`), so they raise `AttributeError` before checking anything. The runtime always runs the constructor and is unaffected. Fix: `obj.whole_body = False` in both fixtures; Bryan may already have it locally. [ran]
 - **Full runtime:** fails stock. With fork, `MUJOCO_GL=cgl` and stubbed Linux scheduler calls, it ran headless in sim but slowly (83-86 Hz instead of 100), measured in a few short runs on a loaded machine. [ran] Those workarounds aren't in the repo.

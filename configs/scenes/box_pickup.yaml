@@ -1,0 +1,32 @@
+# Box pickup workspace: a table with ArUco corner tags, a low platform under its near edge, and an 8 in box
+# with four tags on every face. Frames as in wipe_table.yaml: odometry is the base pose at startup; the table
+# frame has its origin at the tabletop centre, x away from the robot, y left.
+schema_version: 1
+table:
+  size_m: [0.76, 1.30]
+  surface_height_m: 0.739          # lab table, taped 2026-12-05
+  pose_odometry_xyyaw: [1.38, 0.0, 0.0]
+markers:                           # the corners of the workspace on the tabletop
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.10
+  corners:
+    - {id: 0, center_table_m: [-0.30, -0.56]}
+    - {id: 1, center_table_m: [0.30, -0.56]}
+    - {id: 2, center_table_m: [0.30, 0.56]}
+    - {id: 3, center_table_m: [-0.30, 0.56]}
+# The arms can't hold a box standing on the floor (docs/BOX_PICKUP.md), so "under the table" is this platform.
+platform:
+  height_m: 0.20
+  front_inset_m: 0.09              # its front, in from the table's near edge; the chassis stops short of it
+  size_m: [0.45, 0.70]
+box:
+  size_m: 0.2032
+  mass_kg: 0.8
+  friction: 0.5
+  tag_size_m: 0.06
+  tag_center_m: 0.06               # tag centres, from the face centre along both face axes
+  first_tag_id: 10                 # 24 ids: four per face
+# Simulated starting pose of the box: in from the near edge, left of the table centre, turn. Never used by control.
+box_start:
+  table: {inset_m: 0.19, left_m: 0.06, yaw_deg: 6.0}
+  platform: {inset_m: 0.18, left_m: -0.05, yaw_deg: -5.0}

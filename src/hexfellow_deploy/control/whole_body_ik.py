@@ -6,8 +6,8 @@ truth. Targets are pad-centre TCP poses in the odometry frame, which is the
 base pose at startup. Outputs are the arm/lift joint references with their MIT
 command, plus a body-frame base velocity [vx, vy, wz].
 
-The lift stays hard-locked, as in the fixed-base adapter. Moving it is the next
-step; see docs/WHOLE_BODY.md.
+The lift stays hard-locked by default, as in the fixed-base adapter.
+``box.control.LiftingWholeBodyIK`` frees it and tracks a lift reference.
 """
 from dataclasses import replace
 from pathlib import Path
@@ -59,7 +59,7 @@ class WholeBodyPinkIK(UMIPinkIK):
 
     def __init__(self, kinematics, config_path=DEFAULT_CONFIG, *, runtime_effort_limits_nm=None,
                  runtime_velocity_bounds=None, base_estimate=passthrough_base_estimate,
-                 maximum_odometry_age_s=.1, base_keepout=None):
+                 maximum_odometry_age_s=.1, base_keepout=None, locked_joints=LOCKED_JOINTS):
         try:
             import _hexfellow_collision_kernel as native
         except ImportError as error:
@@ -91,7 +91,7 @@ class WholeBodyPinkIK(UMIPinkIK):
                 raise ValueError(f"Invalid runtime velocity bound: {name}")
             bounds[name] = min(bounds.get(name, value), value)
         self.core = PinkIKCore(config=config, base_mode="planar",
-                              locked_joint_names=LOCKED_JOINTS,
+                              locked_joint_names=locked_joints,
                               runtime_position_bounds={LIFT: (0., FIXED_LIFT_MAX_M)},
                               runtime_velocity_bounds=bounds,
                               runtime_effort_limits_nm=runtime_effort_limits_nm,
@@ -129,8 +129,8 @@ class WholeBodyPinkIK(UMIPinkIK):
             "motion_profile_sha256": config.motion_profile_sha256,
             "base_mode": "planar", "base_state_source": "wheel_odometry",
             "state_coordinates": ["odom_x", "odom_y", "odom_yaw", *JOINTS],
-            "locked_joints": list(LOCKED_JOINTS), "controlled_arms": list(SIDES),
-            "lift_control": "hold_initial_reference",
+            "locked_joints": list(locked_joints), "controlled_arms": list(SIDES),
+            "lift_control": "hold_initial_reference" if LIFT in locked_joints else "tracked",
             "measured_pose_tracking": settings["measured_pose_tracking"],
             "runtime_velocity_bounds": bounds,
             "lift_position_max_m": FIXED_LIFT_MAX_M,
